@@ -1,0 +1,320 @@
+package com.upmera.camera.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.upmera.camera.AppState
+import com.upmera.camera.remote.CameraAction
+import com.upmera.camera.remote.DEFAULT_MAPPING
+import com.upmera.camera.remote.PHONE_PROFILE
+import com.upmera.camera.remote.Trigger
+import com.upmera.camera.remote.profileDisplayName
+
+private val CardColor = Color(0xFF1C1F26)
+private val Dim = Color.White.copy(alpha = 0.6f)
+
+@Composable
+fun RemoteSettingsScreen(state: AppState, onBack: () -> Unit) {
+    val profiles by state.store.profiles.collectAsState()
+    val profile = state.profileKey
+    val mapping = profiles[profile] ?: DEFAULT_MAPPING
+    val isCustom = profile in profiles
+
+    Surface(Modifier.fillMaxSize(), color = Color(0xFF0E1015)) {
+        Column(Modifier.fillMaxSize().systemBarsPadding()) {
+            Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "뒤로", tint = Color.White)
+                }
+                Text("이어폰 버튼 설정", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+            }
+
+            Column(
+                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                DeviceCard(state)
+
+                Card {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("버튼 매칭", color = Color.White, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                        if (!isCustom) Text("기본값", color = Dim, fontSize = 12.sp)
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "${profileDisplayName(profile)}에 적용돼요. 이어폰마다 따로 저장됩니다.",
+                        color = Dim,
+                        fontSize = 13.sp,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    mapping.entries.sortedBy { it.key.label }.forEach { (trigger, action) ->
+                        MappingRow(
+                            trigger = trigger,
+                            action = action,
+                            onChange = { state.store.set(profile, trigger, it) },
+                            onRemove = { state.store.remove(profile, trigger) },
+                        )
+                        HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Button(onClick = state::startLearning, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Filled.Add, contentDescription = null)
+                        Spacer(Modifier.width(6.dp))
+                        Text("새 버튼 등록하기")
+                    }
+                    if (isCustom) {
+                        TextButton(onClick = { state.store.reset(profile) }, modifier = Modifier.fillMaxWidth()) {
+                            Text("기본값으로 되돌리기")
+                        }
+                    }
+                }
+
+                val others = profiles.keys.filter { it != profile }
+                if (others.isNotEmpty()) {
+                    Card {
+                        Text("저장된 다른 기기", color = Color.White, fontWeight = FontWeight.SemiBold)
+                        Spacer(Modifier.height(4.dp))
+                        others.sorted().forEach { other ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    if (other == PHONE_PROFILE) Icons.Filled.PhoneAndroid else Icons.Filled.Headphones,
+                                    contentDescription = null,
+                                    tint = Dim,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(profileDisplayName(other), color = Color.White)
+                                    Text(
+                                        profiles[other].orEmpty().entries
+                                            .filter { it.value != CameraAction.NONE }
+                                            .joinToString { "${it.key.label}→${it.value.label}" }
+                                            .ifEmpty { "매칭 없음" },
+                                        color = Dim,
+                                        fontSize = 12.sp,
+                                    )
+                                }
+                                IconButton(onClick = { state.store.reset(other) }) {
+                                    Icon(Icons.Filled.Close, contentDescription = "삭제", tint = Dim)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                HelpCard()
+                Spacer(Modifier.height(24.dp))
+            }
+        }
+    }
+
+    if (state.learning) {
+        AlertDialog(
+            onDismissRequest = state::cancelLearning,
+            title = { Text("이어폰 버튼을 눌러보세요") },
+            text = {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+                    CircularProgressIndicator(Modifier.padding(16.dp))
+                    Text(
+                        "탭, 두 번 탭, 볼륨 버튼 등 촬영에 쓰고 싶은 동작을 한 번 해주세요.",
+                        color = Dim,
+                    )
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = state::cancelLearning) { Text("취소") } },
+        )
+    }
+
+    state.learned?.let { trigger ->
+        LearnedDialog(
+            trigger = trigger,
+            current = mapping[trigger],
+            onSave = state::saveLearned,
+            onRetry = state::startLearning,
+            onCancel = state::cancelLearning,
+        )
+    }
+}
+
+@Composable
+private fun Card(content: @Composable () -> Unit) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .background(CardColor, RoundedCornerShape(14.dp))
+            .padding(16.dp),
+    ) { content() }
+}
+
+@Composable
+private fun DeviceCard(state: AppState) {
+    val device = state.currentDevice
+    Card {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                if (device != null) Icons.Filled.Headphones else Icons.Filled.PhoneAndroid,
+                contentDescription = null,
+                tint = if (device != null) Accent else Dim,
+            )
+            Spacer(Modifier.width(10.dp))
+            Column {
+                Text(if (device != null) "연결된 이어폰" else "연결된 블루투스 이어폰 없음", color = Dim, fontSize = 12.sp)
+                Text(device ?: "휴대폰 버튼 설정을 편집해요", color = Color.White, fontWeight = FontWeight.SemiBold)
+            }
+        }
+        state.lastEvent?.let { event ->
+            Spacer(Modifier.height(10.dp))
+            Text(
+                "마지막으로 받은 신호: ${event.trigger.label}",
+                color = Color.White.copy(alpha = 0.85f),
+                fontSize = 13.sp,
+            )
+        }
+    }
+}
+
+@Composable
+private fun MappingRow(
+    trigger: Trigger,
+    action: CameraAction,
+    onChange: (CameraAction) -> Unit,
+    onRemove: () -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(trigger.label, color = Color.White, modifier = Modifier.weight(1f))
+        Box {
+            OutlinedButton(onClick = { open = true }) {
+                Text(action.label, color = if (action == CameraAction.NONE) Dim else Accent, fontSize = 13.sp)
+                Icon(Icons.Filled.ArrowDropDown, contentDescription = null, tint = Dim)
+            }
+            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                CameraAction.entries.forEach {
+                    DropdownMenuItem(text = { Text(it.label) }, onClick = {
+                        onChange(it)
+                        open = false
+                    })
+                }
+            }
+        }
+        IconButton(onClick = onRemove) {
+            Icon(Icons.Filled.Close, contentDescription = "매칭 삭제", tint = Dim)
+        }
+    }
+}
+
+@Composable
+private fun LearnedDialog(
+    trigger: Trigger,
+    current: CameraAction?,
+    onSave: (CameraAction) -> Unit,
+    onRetry: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    var selected by remember(trigger) { mutableStateOf(current ?: CameraAction.PHOTO) }
+    AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text("‘${trigger.label}’ 신호를 받았어요") },
+        text = {
+            Column {
+                Text("이 버튼을 누르면 무엇을 할까요?", color = Dim)
+                Spacer(Modifier.height(8.dp))
+                CameraAction.entries.forEach { action ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .selectable(selected = selected == action, onClick = { selected = action })
+                            .padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = selected == action, onClick = { selected = action })
+                        Text(action.label)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onSave(selected) }) { Text("저장") } },
+        dismissButton = { TextButton(onClick = onRetry) { Text("다시 누르기") } },
+    )
+}
+
+@Composable
+private fun HelpCard() {
+    Card {
+        Text("도움말", color = Color.White, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(8.dp))
+        HelpItem(
+            "갤럭시 버즈",
+            "1번 탭=재생/일시정지, 2번 탭=다음 곡, 3번 탭=이전 곡으로 들어와요. " +
+                "Galaxy Wearable 앱에서 ‘길게 터치’를 볼륨 조절로 바꾸면 그 동작도 쓸 수 있어요. " +
+                "노이즈 캔슬링 전환은 휴대폰으로 신호가 오지 않아 쓸 수 없어요.",
+        )
+        HelpItem(
+            "샥즈",
+            "멀티 버튼 1번/2번/3번 누름이 재생/다음 곡/이전 곡으로 들어와요. " +
+                "볼륨 +/- 버튼도 등록할 수 있어요. 길게 누르기는 음성 비서로 가서 쓸 수 없어요.",
+        )
+        HelpItem(
+            "반응이 없을 때",
+            "음악 앱을 완전히 종료한 뒤 이 앱을 다시 열어보세요. " +
+                "‘새 버튼 등록하기’에서 어떤 신호가 들어오는지 바로 확인할 수 있어요.",
+        )
+    }
+}
+
+@Composable
+private fun HelpItem(title: String, body: String) {
+    Column(Modifier.padding(vertical = 4.dp)) {
+        Text(title, color = Accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        Text(body, color = Dim, fontSize = 13.sp, style = MaterialTheme.typography.bodySmall)
+    }
+}

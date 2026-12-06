@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Camera body with a lens, plus a small earbud signal mark. 108dp adaptive canvas. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- camera body -->
+    <path
+        android:fillColor="#FFFFC83D"
+        android:pathData="M38,40 L44,34 L60,34 L66,40 L74,40 Q78,40 78,44 L78,70 Q78,74 74,74 L34,74 Q30,74 30,70 L30,44 Q30,40 34,40 Z" />
+    <!-- lens ring -->
+    <path
+        android:fillColor="#FF1B1F2A"
+        android:pathData="M54,45 A12,12 0 1,1 53.99,45 Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M54,50 A7,7 0 1,1 53.99,50 Z" />
+    <!-- signal waves -->
+    <path
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="2.5"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000"
+        android:pathData="M70,28 Q75,23 80,28 M66,24 Q75,15 84,24" />
+</vector>

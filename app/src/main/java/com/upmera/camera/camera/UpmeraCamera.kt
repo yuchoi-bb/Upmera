@@ -1,0 +1,295 @@
+package com.upmera.camera.camera
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.ContentValues
+import android.content.Context
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.media.MediaActionSound
+import android.net.Uri
+import android.provider.MediaStore
+import android.util.Size
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageCapture
+import androidx.camera.core.ImageCaptureException
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.video.MediaStoreOutputOptions
+import androidx.camera.video.Recording
+import androidx.camera.video.VideoRecordEvent
+import androidx.camera.view.CameraController
+import androidx.camera.view.LifecycleCameraController
+import androidx.camera.view.video.AudioConfig
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.LifecycleOwner
+import com.upmera.camera.remote.CameraAction
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+enum class CaptureMode { PHOTO, VIDEO }
+
+enum class FlashSetting(val cameraXMode: Int) {
+    OFF(ImageCapture.FLASH_MODE_OFF),
+    AUTO(ImageCapture.FLASH_MODE_AUTO),
+    ON(ImageCapture.FLASH_MODE_ON),
+}
+
+enum class AspectSetting(val label: String, val ratio: Float, val strategy: AspectRatioStrategy) {
+    RATIO_4_3("4:3", 4f / 3f, AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY),
+    RATIO_16_9("16:9", 16f / 9f, AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY),
+}
+
+data class SavedMedia(val uri: Uri, val mimeType: String)
+
+/**
+ * The camera itself, built on CameraX's [LifecycleCameraController] (preview,
+ * pinch zoom, tap-to-focus and device-orientation handling come with it).
+ * State is exposed as Compose state so the UI follows it directly.
+ */
+class UpmeraCamera(private val context: Context, private val scope: CoroutineScope) {
+
+    val controller = LifecycleCameraController(context).apply {
+        setEnabledUseCases(CameraController.IMAGE_CAPTURE or CameraController.VIDEO_CAPTURE)
+        isPinchToZoomEnabled = true
+        isTapToFocusEnabled = true
+    }
+
+    private val mainExecutor = ContextCompat.getMainExecutor(context)
+    private val sound = MediaActionSound().apply {
+        load(MediaActionSound.SHUTTER_CLICK)
+        load(MediaActionSound.START_VIDEO_RECORDING)
+        load(MediaActionSound.STOP_VIDEO_RECORDING)
+    }
+    private var recording: Recording? = null
+    private var countdownJob: Job? = null
+    private var bound = false
+
+    var mode by mutableStateOf(CaptureMode.PHOTO); private set
+    var flash by mutableStateOf(FlashSetting.OFF); private set
+    var timerSeconds by mutableIntStateOf(0); private set
+    var aspect by mutableStateOf(AspectSetting.RATIO_4_3); private set
+    var lensFacing by mutableIntStateOf(CameraSelector.LENS_FACING_BACK); private set
+    var isRecording by mutableStateOf(false); private set
+    var recordingSeconds by mutableLongStateOf(0L); private set
+    var countdown by mutableStateOf<Int?>(null); private set
+    var thumbnail by mutableStateOf<Bitmap?>(null); private set
+    var lastMedia by mutableStateOf<SavedMedia?>(null); private set
+
+    /** Increments on every shutter press; the UI flashes the screen on change. */
+    var shutterTick by mutableIntStateOf(0); private set
+
+    /** One-off message for the user (shown as a snackbar, then cleared). */
+    var message by mutableStateOf<String?>(null)
+
+    /** Aspect ratio the preview is currently using. */
+    val previewAspect: AspectSetting
+        get() = if (mode == CaptureMode.VIDEO) AspectSetting.RATIO_16_9 else aspect
+
+    fun bind(owner: LifecycleOwner) {
+        if (bound) return
+        bound = true
+        applyResolution()
+        controller.imageCaptureFlashMode = flash.cameraXMode
+        controller.bindToLifecycle(owner)
+    }
+
+    /** Runs an action triggered by a remote button. */
+    fun perform(action: CameraAction) {
+        when (action) {
+            CameraAction.PHOTO -> capturePhoto()
+            CameraAction.VIDEO -> toggleRecording()
+            CameraAction.SWITCH_CAMERA -> switchCamera()
+            CameraAction.NONE -> Unit
+        }
+    }
+
+    /** Shutter button in the current mode. */
+    fun shutter() = if (mode == CaptureMode.PHOTO && !isRecording) capturePhoto() else toggleRecording()
+
+    fun capturePhoto() {
+        if (countdown != null) {
+            cancelCountdown()
+            return
+        }
+        if (timerSeconds == 0 || isRecording) {
+            takePhotoNow()
+            return
+        }
+        countdownJob = scope.launch {
+            for (s in timerSeconds downTo 1) {
+                countdown = s
+                delay(1_000)
+            }
+            countdown = null
+            takePhotoNow()
+        }
+    }
+
+    private fun cancelCountdown() {
+        countdownJob?.cancel()
+        countdownJob = null
+        countdown = null
+    }
+
+    private fun takePhotoNow() {
+        val values = mediaValues("image/jpeg", "jpg")
+        val options = ImageCapture.OutputFileOptions.Builder(
+            context.contentResolver, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values,
+        ).build()
+        sound.play(MediaActionSound.SHUTTER_CLICK)
+        shutterTick++
+        controller.takePicture(options, mainExecutor, object : ImageCapture.OnImageSavedCallback {
+            override fun onImageSaved(output: ImageCapture.OutputFileResults) {
+                output.savedUri?.let { onSaved(SavedMedia(it, "image/jpeg")) }
+            }
+
+            override fun onError(exception: ImageCaptureException) {
+                message = "사진을 저장하지 못했어요 (${exception.imageCaptureError})"
+            }
+        })
+    }
+
+    @SuppressLint("MissingPermission") // audio is only enabled after the permission check below
+    fun toggleRecording() {
+        recording?.let {
+            it.stop()
+            recording = null
+            return
+        }
+        cancelCountdown()
+        val options = MediaStoreOutputOptions.Builder(
+            context.contentResolver, MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+        ).setContentValues(mediaValues("video/mp4", "mp4")).build()
+
+        val hasMic = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        val audio = if (hasMic) AudioConfig.create(true) else AudioConfig.AUDIO_DISABLED
+        if (!hasMic) message = "마이크 권한이 없어 소리 없이 녹화해요"
+
+        if (flash == FlashSetting.ON) controller.enableTorch(true)
+        recording = try {
+            controller.startRecording(options, audio, mainExecutor) { event -> onRecordEvent(event) }
+        } catch (e: RuntimeException) {
+            controller.enableTorch(false)
+            message = "녹화를 시작하지 못했어요"
+            null
+        }
+    }
+
+    private fun onRecordEvent(event: VideoRecordEvent) {
+        when (event) {
+            is VideoRecordEvent.Start -> {
+                isRecording = true
+                recordingSeconds = 0
+                sound.play(MediaActionSound.START_VIDEO_RECORDING)
+            }
+            is VideoRecordEvent.Status ->
+                recordingSeconds = event.recordingStats.recordedDurationNanos / 1_000_000_000L
+            is VideoRecordEvent.Finalize -> {
+                isRecording = false
+                recordingSeconds = 0
+                recording = null
+                controller.enableTorch(false)
+                sound.play(MediaActionSound.STOP_VIDEO_RECORDING)
+                val uri = event.outputResults.outputUri
+                if (uri != Uri.EMPTY) {
+                    onSaved(SavedMedia(uri, "video/mp4"))
+                } else if (event.hasError()) {
+                    message = "동영상을 저장하지 못했어요 (${event.error})"
+                }
+            }
+        }
+    }
+
+    fun switchCamera() {
+        if (isRecording) {
+            message = "녹화 중에는 카메라를 바꿀 수 없어요"
+            return
+        }
+        val next = if (lensFacing == CameraSelector.LENS_FACING_BACK) {
+            CameraSelector.LENS_FACING_FRONT
+        } else {
+            CameraSelector.LENS_FACING_BACK
+        }
+        val selector = CameraSelector.Builder().requireLensFacing(next).build()
+        val available = runCatching { controller.hasCamera(selector) }.getOrDefault(true)
+        if (!available) return
+        controller.cameraSelector = selector
+        lensFacing = next
+    }
+
+    fun changeMode(newMode: CaptureMode) {
+        if (isRecording || newMode == mode) return
+        cancelCountdown()
+        mode = newMode
+        applyResolution()
+    }
+
+    fun cycleFlash() {
+        flash = FlashSetting.entries[(flash.ordinal + 1) % FlashSetting.entries.size]
+        controller.imageCaptureFlashMode = flash.cameraXMode
+        if (isRecording) controller.enableTorch(flash == FlashSetting.ON)
+    }
+
+    fun cycleTimer() {
+        timerSeconds = when (timerSeconds) {
+            0 -> 3
+            3 -> 10
+            else -> 0
+        }
+    }
+
+    fun toggleAspect() {
+        if (isRecording) return
+        aspect = if (aspect == AspectSetting.RATIO_4_3) AspectSetting.RATIO_16_9 else AspectSetting.RATIO_4_3
+        applyResolution()
+    }
+
+    fun setZoom(ratio: Float) {
+        controller.setZoomRatio(ratio)
+    }
+
+    fun release() {
+        recording?.stop()
+        recording = null
+        sound.release()
+    }
+
+    private fun applyResolution() {
+        val selector = ResolutionSelector.Builder()
+            .setAspectRatioStrategy(previewAspect.strategy)
+            .build()
+        controller.previewResolutionSelector = selector
+        controller.imageCaptureResolutionSelector = selector
+    }
+
+    private fun onSaved(media: SavedMedia) {
+        lastMedia = media
+        scope.launch {
+            val bitmap = withContext(Dispatchers.IO) {
+                runCatching { context.contentResolver.loadThumbnail(media.uri, Size(256, 256), null) }.getOrNull()
+            }
+            if (bitmap != null) thumbnail = bitmap
+        }
+    }
+
+    private fun mediaValues(mime: String, ext: String) = ContentValues().apply {
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
+        put(MediaStore.MediaColumns.DISPLAY_NAME, "UPMERA_$stamp.$ext")
+        put(MediaStore.MediaColumns.MIME_TYPE, mime)
+        put(MediaStore.MediaColumns.RELATIVE_PATH, "DCIM/Upmera")
+    }
+}
