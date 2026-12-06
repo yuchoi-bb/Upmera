@@ -22,7 +22,7 @@ android {
         versionCode = upmeraVersionCode
         versionName = upmeraVersion
 
-        // GitHub repository whose Releases the in-app updater checks.
+        // GitHub repository whose releases/latest.json the in-app updater checks.
         buildConfigField("String", "UPDATE_REPO", "\"yuchoi-bb/Upmera\"")
     }
 

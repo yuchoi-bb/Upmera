@@ -23,8 +23,8 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * Checks GitHub Releases for a newer version, downloads its APK and installs it
- * with [PackageInstaller].
+ * Checks the release manifest in the GitHub repository (`releases/latest.json`)
+ * for a newer version, downloads its APK and installs it with [PackageInstaller].
  *
  * The first update asks the user to allow "install unknown apps" and to confirm
  * once. After that, on Android 12+, the app is the installer of record and later
@@ -138,21 +138,21 @@ class AppUpdater(private val context: Context, private val scope: CoroutineScope
         state = State.Failed(message)
     }
 
+    /**
+     * Reads `releases/latest.json` from the repository's default branch:
+     * `{"version": "0.2.0", "apk": "releases/Upmera.apk", "notes": "..."}`.
+     */
     private fun fetchLatest(): Release? {
-        val conn = open("https://api.github.com/repos/${BuildConfig.UPDATE_REPO}/releases/latest")
-        conn.setRequestProperty("Accept", "application/vnd.github+json")
+        // Query parameters keep the raw-file CDN from serving a stale copy.
+        val conn = open("$RAW_BASE/releases/latest.json?t=${System.currentTimeMillis()}")
         try {
-            if (conn.responseCode == 404) return null // no releases yet
+            if (conn.responseCode == 404) return null // nothing released yet
             if (conn.responseCode != 200) error("HTTP ${conn.responseCode}")
             val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
-            val assets = json.getJSONArray("assets")
-            val apk = (0 until assets.length()).map { assets.getJSONObject(it) }
-                .firstOrNull { it.getString("name").endsWith(".apk") } ?: return null
-            return Release(
-                version = json.getString("tag_name").removePrefix("v"),
-                apkUrl = apk.getString("browser_download_url"),
-                notes = json.optString("body"),
-            )
+            val version = json.getString("version")
+            val apk = json.getString("apk")
+            val apkUrl = if (apk.startsWith("https://")) apk else "$RAW_BASE/$apk?v=$version"
+            return Release(version = version, apkUrl = apkUrl, notes = json.optString("notes"))
         } finally {
             conn.disconnect()
         }
@@ -224,6 +224,7 @@ class AppUpdater(private val context: Context, private val scope: CoroutineScope
         private const val KEY_AUTO = "auto_install"
         private const val KEY_LAST_CHECK = "last_check"
         private const val AUTO_CHECK_INTERVAL_MS = 60 * 60 * 1000L
+        private const val RAW_BASE = "https://raw.githubusercontent.com/${BuildConfig.UPDATE_REPO}/HEAD"
 
         /** The live updater, so the install receiver can report failures to the UI. */
         @Volatile
