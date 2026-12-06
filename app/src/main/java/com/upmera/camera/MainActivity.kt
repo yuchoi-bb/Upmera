@@ -31,6 +31,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         state.updater.onResume()
+        state.camera.refreshLatestMedia()
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean =

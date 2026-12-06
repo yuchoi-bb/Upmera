@@ -2,6 +2,7 @@ package com.upmera.camera.camera
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.content.pm.PackageManager
@@ -271,6 +272,48 @@ class UpmeraCamera(private val context: Context, private val scope: CoroutineSco
         controller.imageCaptureResolutionSelector = selector
     }
 
+    /**
+     * Shows the most recent photo/video taken with Upmera (e.g. after reopening the
+     * app, or after one was deleted in the gallery). The app can read the files it
+     * created without any storage permission.
+     */
+    fun refreshLatestMedia() {
+        scope.launch {
+            val latest = withContext(Dispatchers.IO) { runCatching { queryLatestMedia() }.getOrNull() }
+            if (latest == null) {
+                lastMedia = null
+                thumbnail = null
+            } else if (latest.uri != lastMedia?.uri || thumbnail == null) {
+                onSaved(latest)
+            }
+        }
+    }
+
+    private fun queryLatestMedia(): SavedMedia? {
+        val collections = listOf(
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI to "image/jpeg",
+            MediaStore.Video.Media.EXTERNAL_CONTENT_URI to "video/mp4",
+        )
+        val projection = arrayOf(
+            MediaStore.MediaColumns._ID,
+            MediaStore.MediaColumns.DATE_ADDED,
+            MediaStore.MediaColumns.MIME_TYPE,
+        )
+        return collections.mapNotNull { (collection, fallbackMime) ->
+            context.contentResolver.query(
+                collection,
+                projection,
+                "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?",
+                arrayOf("$SAVE_DIR%"),
+                "${MediaStore.MediaColumns.DATE_ADDED} DESC",
+            )?.use { c ->
+                if (!c.moveToFirst()) return@use null
+                val uri = ContentUris.withAppendedId(collection, c.getLong(0))
+                c.getLong(1) to SavedMedia(uri, c.getString(2) ?: fallbackMime)
+            }
+        }.maxByOrNull { it.first }?.second
+    }
+
     private fun onSaved(media: SavedMedia) {
         lastMedia = media
         scope.launch {
@@ -285,6 +328,10 @@ class UpmeraCamera(private val context: Context, private val scope: CoroutineSco
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
         put(MediaStore.MediaColumns.DISPLAY_NAME, "UPMERA_$stamp.$ext")
         put(MediaStore.MediaColumns.MIME_TYPE, mime)
-        put(MediaStore.MediaColumns.RELATIVE_PATH, "DCIM/Upmera")
+        put(MediaStore.MediaColumns.RELATIVE_PATH, SAVE_DIR)
+    }
+
+    private companion object {
+        const val SAVE_DIR = "DCIM/Upmera/"
     }
 }

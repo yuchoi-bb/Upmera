@@ -1,7 +1,9 @@
 package com.upmera.camera.ui
 
 import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
+import android.provider.MediaStore
 import androidx.camera.view.PreviewView
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -329,17 +331,7 @@ private fun BottomControls(camera: UpmeraCamera) {
                 .clip(CircleShape)
                 .background(Color(0xFF2A2A2A))
                 .border(BorderStroke(2.dp, Color.White), CircleShape)
-                .clickable(enabled = camera.lastMedia != null) {
-                    val media = camera.lastMedia ?: return@clickable
-                    val intent = Intent(Intent.ACTION_VIEW)
-                        .setDataAndType(media.uri, media.mimeType)
-                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    try {
-                        context.startActivity(intent)
-                    } catch (_: ActivityNotFoundException) {
-                        camera.message = "사진을 열 앱이 없어요"
-                    }
-                },
+                .clickable { openGallery(context, camera) },
         ) {
             camera.thumbnail?.let {
                 Image(
@@ -383,4 +375,35 @@ private fun ShutterButton(camera: UpmeraCamera) {
             else -> Box(Modifier.fillMaxSize().clip(CircleShape).background(Color.White))
         }
     }
+}
+
+/**
+ * Opens the last photo/video in the gallery app, or the gallery itself if
+ * nothing has been taken yet.
+ */
+private fun openGallery(context: Context, camera: UpmeraCamera) {
+    val media = camera.lastMedia
+    val attempts = buildList {
+        if (media != null) {
+            add(
+                Intent(Intent.ACTION_VIEW)
+                    .setDataAndType(media.uri, media.mimeType)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
+            )
+        }
+        add(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_GALLERY))
+        add(Intent(Intent.ACTION_VIEW, MediaStore.Images.Media.EXTERNAL_CONTENT_URI))
+    }
+    var lastError: Exception? = null
+    for (intent in attempts) {
+        try {
+            context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            return
+        } catch (e: ActivityNotFoundException) {
+            lastError = e
+        } catch (e: SecurityException) {
+            lastError = e
+        }
+    }
+    camera.message = "갤러리를 열지 못했어요 (${lastError?.javaClass?.simpleName})"
 }
