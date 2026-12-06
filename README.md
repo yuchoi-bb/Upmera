@@ -10,6 +10,7 @@
 - 플래시(끔/자동/켬, 동영상은 켬일 때 라이트), 타이머(3초/10초), 화면비 4:3 / 16:9
 - 최근 촬영 미리보기 → 탭하면 갤러리로 열기
 - 휴대폰 볼륨 버튼으로 촬영
+- 작은 "틱" 셔터 소리
 
 **이어폰 버튼 촬영**
 - 이어폰 버튼 신호(재생/일시정지, 다음 곡, 이전 곡, 볼륨 등)를 받아서 매칭된 동작 실행
@@ -17,6 +18,7 @@
 - 동작: 사진 촬영 / 동영상 시작·정지 / 전·후면 전환
 - **이어폰별로 설정 저장**: 버즈와 샥즈를 바꿔 끼면 자동으로 그 이어폰의 설정이 적용됨
 - 신호가 들어오면 화면 위쪽에 "🎧 다음 곡 → 사진 촬영"처럼 표시
+- **디버그 모드** (설정에서 켜기): 들어오는 모든 입력의 실제 값(키 코드, 스캔 코드, 입력 장치, 받은 경로, 처리 결과)을 카메라 화면 오른쪽 아래에 표시
 
 기본 매칭 (설정에서 바꾸기 전):
 
@@ -30,8 +32,26 @@
 
 ## 설치
 
-`dist/Upmera-0.1.0.apk`를 휴대폰에 받아 설치합니다.
+휴대폰에서 아래 링크를 열면 최신 버전 APK가 내려받아집니다.
+
+**https://github.com/yuchoi-bb/Upmera/releases/latest/download/Upmera.apk**
+
 처음 설치할 때 "출처를 알 수 없는 앱 설치"를 허용해야 할 수 있어요.
+
+## 자동 업데이트
+
+앱을 열 때(1시간에 한 번까지) GitHub Releases의 최신 버전을 확인하고, 새 버전이 있으면 내려받아 설치합니다.
+
+- 처음 한 번은 "이 출처 허용"을 켜고 설치를 확인해야 해요 (안드로이드 보안 정책).
+- 그 다음부터는 Android 12 이상에서 확인 없이 설치됩니다. 설치되면 앱이 닫히니 다시 열면 돼요.
+- 녹화 중에는 설치하지 않아요. 설정(🎧) → 앱 업데이트에서 자동 업데이트를 끄거나 직접 확인할 수 있어요.
+
+### 새 버전 릴리즈하기
+
+1. `gradle.properties`의 `upmeraVersion`을 올립니다 (예: `0.3.0`).
+2. 기존과 **같은 서명 키**로 `./gradlew assembleRelease`를 실행합니다. 키가 다르면 업데이트가 설치되지 않아요.
+   서명 키는 환경 변수 `UPMERA_KEYSTORE`(키스토어 경로), `UPMERA_KEYSTORE_PASSWORD`, `UPMERA_KEY_ALIAS`, `UPMERA_KEY_PASSWORD`로 지정합니다.
+3. GitHub에 `v0.3.0` 태그로 릴리즈를 만들고 APK를 `Upmera.apk`라는 이름으로 첨부합니다.
 
 ## 동작 원리
 
@@ -62,6 +82,7 @@ app/src/main/java/com/upmera/camera/
 ├── MainActivity.kt              키 이벤트를 RemoteInputManager로 전달
 ├── AppState.kt                  버튼 신호 → 매칭 → 카메라 동작 연결
 ├── camera/UpmeraCamera.kt       CameraX 기반 촬영/녹화/설정
+├── update/                      GitHub Releases 자동 업데이트
 ├── remote/
 │   ├── RemoteInputManager.kt    이어폰 버튼 신호 수집 (키·미디어 세션·볼륨)
 │   ├── RemoteModel.kt           신호(Trigger), 동작(CameraAction), 기본 매칭

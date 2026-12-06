@@ -6,6 +6,11 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// Version comes from gradle.properties (upmeraVersion) or -PupmeraVersion=x.y.z.
+val upmeraVersion = (findProperty("upmeraVersion") as String?) ?: "0.0.1"
+val upmeraVersionCode = upmeraVersion.split(".").map { it.toInt() }
+    .let { (major, minor, patch) -> major * 10_000 + minor * 100 + patch }
+
 android {
     namespace = "com.upmera.camera"
     compileSdk = 35
@@ -14,8 +19,27 @@ android {
         applicationId = "com.upmera.camera"
         minSdk = 29
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = upmeraVersionCode
+        versionName = upmeraVersion
+
+        // GitHub repository whose Releases the in-app updater checks.
+        buildConfigField("String", "UPDATE_REPO", "\"yuchoi-bb/Upmera\"")
+    }
+
+    signingConfigs {
+        // Release key from environment variables if given (e.g. CI); otherwise the
+        // local debug key. Updates only install over an APK signed with the same key.
+        create("release") {
+            val keystore = System.getenv("UPMERA_KEYSTORE")
+            if (keystore != null) {
+                storeFile = file(keystore)
+                storePassword = System.getenv("UPMERA_KEYSTORE_PASSWORD") ?: "android"
+                keyAlias = System.getenv("UPMERA_KEY_ALIAS") ?: "androiddebugkey"
+                keyPassword = System.getenv("UPMERA_KEY_PASSWORD") ?: "android"
+            } else {
+                initWith(getByName("debug"))
+            }
+        }
     }
 
     buildTypes {
@@ -23,9 +47,7 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
-            // Signed with the local debug key so the APK can be installed directly.
-            // Use a real release key before publishing to the Play Store.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("release")
         }
     }
     compileOptions {
@@ -34,6 +56,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 

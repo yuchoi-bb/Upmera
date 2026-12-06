@@ -23,6 +23,14 @@ class MainActivity : ComponentActivity() {
         state = AppState(this)
         remote = RemoteInputManager(this, state)
         setContent { UpmeraApp(state) }
+
+        // Never replace the app in the middle of a recording.
+        state.updater.checkOnLaunch(canInstallNow = { !state.camera.isRecording })
+    }
+
+    override fun onResume() {
+        super.onResume()
+        state.updater.onResume()
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean =

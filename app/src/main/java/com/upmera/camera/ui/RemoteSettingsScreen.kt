@@ -170,6 +170,8 @@ fun RemoteSettingsScreen(state: AppState, onBack: () -> Unit) {
                     }
                 }
 
+                UpdateCard(state.updater)
+
                 HelpCard()
                 Spacer(Modifier.height(24.dp))
             }

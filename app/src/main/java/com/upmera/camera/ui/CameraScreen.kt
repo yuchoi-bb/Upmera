@@ -73,6 +73,7 @@ fun CameraScreen(state: AppState) {
 
     Column(Modifier.fillMaxSize().systemBarsPadding()) {
         TopBar(state)
+        UpdateBanner(state.updater)
 
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             Box(

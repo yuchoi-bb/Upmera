@@ -16,6 +16,7 @@ import com.upmera.camera.remote.PHONE_PROFILE
 import com.upmera.camera.remote.RemoteInputManager
 import com.upmera.camera.remote.Trigger
 import com.upmera.camera.remote.VOLUME_KEYCODES
+import com.upmera.camera.update.AppUpdater
 
 enum class Screen { CAMERA, REMOTE_SETTINGS }
 
@@ -34,6 +35,8 @@ class AppState(activity: ComponentActivity) : RemoteInputManager.Listener {
 
     val store = ButtonMappingStore(activity)
     val camera = UpmeraCamera(activity, activity.lifecycleScope)
+    val updater = AppUpdater(activity.applicationContext, activity.lifecycleScope)
+        .also { AppUpdater.instance = it }
 
     var screen by mutableStateOf(Screen.CAMERA)
 
