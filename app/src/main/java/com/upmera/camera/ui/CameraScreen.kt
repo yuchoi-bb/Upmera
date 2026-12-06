@@ -110,6 +110,9 @@ fun CameraScreen(state: AppState) {
                 RemoteEventChip(state)
             }
             MessageBanner(camera, Modifier.align(Alignment.BottomCenter).padding(bottom = 64.dp))
+            if (state.debugMode) {
+                DebugLog(state, Modifier.align(Alignment.BottomEnd).padding(end = 8.dp, bottom = 60.dp))
+            }
         }
 
         ModeSelector(camera)

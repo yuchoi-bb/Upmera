@@ -6,7 +6,6 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
-import android.media.MediaActionSound
 import android.net.Uri
 import android.provider.MediaStore
 import android.util.Size
@@ -68,11 +67,7 @@ class UpmeraCamera(private val context: Context, private val scope: CoroutineSco
     }
 
     private val mainExecutor = ContextCompat.getMainExecutor(context)
-    private val sound = MediaActionSound().apply {
-        load(MediaActionSound.SHUTTER_CLICK)
-        load(MediaActionSound.START_VIDEO_RECORDING)
-        load(MediaActionSound.STOP_VIDEO_RECORDING)
-    }
+    private val sound = TickSound()
     private var recording: Recording? = null
     private var countdownJob: Job? = null
     private var bound = false
@@ -149,7 +144,7 @@ class UpmeraCamera(private val context: Context, private val scope: CoroutineSco
         val options = ImageCapture.OutputFileOptions.Builder(
             context.contentResolver, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values,
         ).build()
-        sound.play(MediaActionSound.SHUTTER_CLICK)
+        sound.play(TickSound.Kind.SHUTTER)
         shutterTick++
         controller.takePicture(options, mainExecutor, object : ImageCapture.OnImageSavedCallback {
             override fun onImageSaved(output: ImageCapture.OutputFileResults) {
@@ -194,7 +189,7 @@ class UpmeraCamera(private val context: Context, private val scope: CoroutineSco
             is VideoRecordEvent.Start -> {
                 isRecording = true
                 recordingSeconds = 0
-                sound.play(MediaActionSound.START_VIDEO_RECORDING)
+                sound.play(TickSound.Kind.RECORD_START)
             }
             is VideoRecordEvent.Status ->
                 recordingSeconds = event.recordingStats.recordedDurationNanos / 1_000_000_000L
@@ -203,7 +198,7 @@ class UpmeraCamera(private val context: Context, private val scope: CoroutineSco
                 recordingSeconds = 0
                 recording = null
                 controller.enableTorch(false)
-                sound.play(MediaActionSound.STOP_VIDEO_RECORDING)
+                sound.play(TickSound.Kind.RECORD_STOP)
                 val uri = event.outputResults.outputUri
                 if (uri != Uri.EMPTY) {
                     onSaved(SavedMedia(uri, "video/mp4"))

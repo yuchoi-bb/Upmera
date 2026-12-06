@@ -46,8 +46,11 @@ class RemoteInputManager(
     interface Listener {
         /** Whether this signal is used now; unused signals keep their normal effect. */
         fun shouldConsume(trigger: Trigger): Boolean
-        fun onTrigger(trigger: Trigger)
+        /** Acts on a signal; returns a short description of what happened (for debug mode). */
+        fun onTrigger(trigger: Trigger): String
         fun onAudioDeviceChanged(bluetoothName: String?)
+        /** Every raw input, used or not, for the on-screen debug log. */
+        fun onDebug(entry: DebugEntry)
     }
 
     private val audioManager = activity.getSystemService(AudioManager::class.java)
@@ -95,26 +98,61 @@ class RemoteInputManager(
     }
 
     /** Route 1: called from Activity.dispatchKeyEvent. Returns true if consumed. */
-    fun handleKeyEvent(event: KeyEvent): Boolean {
+    fun handleKeyEvent(event: KeyEvent): Boolean = handleKeyEvent(event, DebugEntry.Route.KEY)
+
+    private fun handleKeyEvent(event: KeyEvent, route: DebugEntry.Route): Boolean {
         val code = event.keyCode
-        if (code !in REMOTE_KEYCODES) return false
-        if (code in VOLUME_KEYCODES) lastPhoneVolumeKeyAt = SystemClock.uptimeMillis()
+        val raw = describeKey(event)
+        if (code !in REMOTE_KEYCODES) {
+            debug(route, raw, "통과 (카메라용 키 아님)")
+            return false
+        }
+        if (code in VOLUME_KEYCODES && route == DebugEntry.Route.KEY) {
+            lastPhoneVolumeKeyAt = SystemClock.uptimeMillis()
+        }
 
         val trigger = Trigger.key(code)
-        if (!listener.shouldConsume(trigger)) return false
-        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) dispatch(trigger)
+        if (!listener.shouldConsume(trigger)) {
+            debug(route, raw, "통과 (매칭 없음 → 원래 기능)")
+            return false
+        }
+        val result = when {
+            event.action != KeyEvent.ACTION_DOWN -> "소비 (떼기)"
+            event.repeatCount > 0 -> "소비 (길게 누름 반복 ${event.repeatCount})"
+            else -> dispatch(trigger)
+        }
+        debug(route, raw, result)
         return true
     }
 
-    private fun dispatch(trigger: Trigger) {
+    /** Returns what happened, for the debug log. */
+    private fun dispatch(trigger: Trigger): String {
         val now = SystemClock.uptimeMillis()
         // The same press can arrive via both the window and the media session.
         val window = if (trigger == Trigger.BT_VOLUME_UP || trigger == Trigger.BT_VOLUME_DOWN) 700 else 250
-        if (trigger == lastTrigger && now - lastTriggerAt < window) return
+        if (trigger == lastTrigger && now - lastTriggerAt < window) {
+            return "중복 무시 (${now - lastTriggerAt}ms 전에 받음)"
+        }
         lastTrigger = trigger
         lastTriggerAt = now
         Log.d(TAG, "trigger ${trigger.id} (${trigger.label})")
-        listener.onTrigger(trigger)
+        return "→ " + listener.onTrigger(trigger)
+    }
+
+    private fun debug(route: DebugEntry.Route, raw: String, result: String) {
+        Log.d(TAG, "[${route.label}] $raw | $result")
+        listener.onDebug(DebugEntry(route, raw, result))
+    }
+
+    private fun describeKey(event: KeyEvent): String {
+        val name = KeyEvent.keyCodeToString(event.keyCode).removePrefix("KEYCODE_")
+        val action = when (event.action) {
+            KeyEvent.ACTION_DOWN -> "↓"
+            KeyEvent.ACTION_UP -> "↑"
+            else -> "a${event.action}"
+        }
+        val device = event.device?.name ?: "id ${event.deviceId}"
+        return "$name(${event.keyCode})$action scan=${event.scanCode} dev=$device"
     }
 
     // ---- Route 2: media session ----
@@ -145,8 +183,11 @@ class RemoteInputManager(
             } else {
                 @Suppress("DEPRECATION")
                 mediaButtonIntent.getParcelableExtra(Intent.EXTRA_KEY_EVENT)
-            } ?: return super.onMediaButtonEvent(mediaButtonIntent)
-            handleKeyEvent(event)
+            } ?: run {
+                debug(DebugEntry.Route.SESSION, "키 정보 없는 미디어 버튼", "기본 처리로 넘김")
+                return super.onMediaButtonEvent(mediaButtonIntent)
+            }
+            handleKeyEvent(event, DebugEntry.Route.SESSION)
             return true
         }
 
@@ -161,7 +202,9 @@ class RemoteInputManager(
 
         private fun fromTransport(code: Int) {
             val trigger = Trigger.key(code)
-            if (listener.shouldConsume(trigger)) dispatch(trigger)
+            val raw = "${KeyEvent.keyCodeToString(code).removePrefix("KEYCODE_")}($code) 재생 제어 명령"
+            val result = if (listener.shouldConsume(trigger)) dispatch(trigger) else "무시 (매칭 없음)"
+            debug(DebugEntry.Route.TRANSPORT, raw, result)
         }
     }
 
@@ -204,22 +247,27 @@ class RemoteInputManager(
 
     private val volumeReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            if (intent.getIntExtra(EXTRA_STREAM_TYPE, -1) != AudioManager.STREAM_MUSIC) return
+            val stream = intent.getIntExtra(EXTRA_STREAM_TYPE, -1)
             val value = intent.getIntExtra(EXTRA_VALUE, -1)
             val previous = intent.getIntExtra(EXTRA_PREV_VALUE, -1)
-            if (value < 0 || previous < 0 || value == previous) return
+            if (value == previous) return
+            val raw = "${streamName(stream)} 볼륨 $previous→$value"
+            val route = DebugEntry.Route.VOLUME
+            if (stream != AudioManager.STREAM_MUSIC) return debug(route, raw, "무시 (미디어 볼륨 아님)")
+            if (value < 0 || previous < 0) return debug(route, raw, "무시 (값 없음)")
 
             val now = SystemClock.uptimeMillis()
-            if (now < restoringVolumeUntil) return // our own restore
-            if (now - lastPhoneVolumeKeyAt < 800) return // phone key the user let through
-            if (now - deviceChangedAt < 2_000) return // volume reset on (re)connect
-            if (bluetoothName == null) return
+            if (now < restoringVolumeUntil) return debug(route, raw, "무시 (앱이 볼륨을 되돌림)")
+            if (now - lastPhoneVolumeKeyAt < 800) return debug(route, raw, "무시 (휴대폰 볼륨키)")
+            if (now - deviceChangedAt < 2_000) return debug(route, raw, "무시 (기기 연결 직후)")
+            if (bluetoothName == null) return debug(route, raw, "무시 (블루투스 이어폰 없음)")
 
             val trigger = if (value > previous) Trigger.BT_VOLUME_UP else Trigger.BT_VOLUME_DOWN
-            if (!listener.shouldConsume(trigger)) return
-            dispatch(trigger)
+            if (!listener.shouldConsume(trigger)) return debug(route, raw, "통과 (매칭 없음 → 볼륨 변경)")
+            val result = dispatch(trigger)
             restoringVolumeUntil = now + 600
             audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, previous, 0)
+            debug(route, raw, "$result · 볼륨 $previous 로 복원")
         }
     }
 
@@ -235,6 +283,9 @@ class RemoteInputManager(
             .firstOrNull { it.type in BLUETOOTH_OUTPUT_TYPES }
             ?.productName?.toString()?.trim()?.takeIf { it.isNotEmpty() }
         if (name != bluetoothName) deviceChangedAt = SystemClock.uptimeMillis()
+        if (name != bluetoothName) {
+            debug(DebugEntry.Route.DEVICE, name ?: "블루투스 오디오 없음", if (name != null) "연결됨" else "해제됨")
+        }
         if (force || name != bluetoothName) {
             bluetoothName = name
             listener.onAudioDeviceChanged(name)
@@ -247,6 +298,16 @@ class RemoteInputManager(
         const val EXTRA_STREAM_TYPE = "android.media.EXTRA_VOLUME_STREAM_TYPE"
         const val EXTRA_VALUE = "android.media.EXTRA_VOLUME_STREAM_VALUE"
         const val EXTRA_PREV_VALUE = "android.media.EXTRA_PREV_VOLUME_STREAM_VALUE"
+
+        fun streamName(stream: Int) = when (stream) {
+            AudioManager.STREAM_MUSIC -> "미디어"
+            AudioManager.STREAM_RING -> "벨소리"
+            AudioManager.STREAM_NOTIFICATION -> "알림"
+            AudioManager.STREAM_SYSTEM -> "시스템"
+            AudioManager.STREAM_VOICE_CALL -> "통화"
+            AudioManager.STREAM_ALARM -> "알람"
+            else -> "스트림$stream"
+        }
 
         val BLUETOOTH_OUTPUT_TYPES = setOf(
             AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,

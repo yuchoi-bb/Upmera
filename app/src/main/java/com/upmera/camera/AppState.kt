@@ -1,14 +1,17 @@
 package com.upmera.camera
 
 import android.os.SystemClock
+import android.content.Context
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.lifecycleScope
 import com.upmera.camera.camera.UpmeraCamera
 import com.upmera.camera.remote.ButtonMappingStore
 import com.upmera.camera.remote.CameraAction
+import com.upmera.camera.remote.DebugEntry
 import com.upmera.camera.remote.PHONE_PROFILE
 import com.upmera.camera.remote.RemoteInputManager
 import com.upmera.camera.remote.Trigger
@@ -27,6 +30,8 @@ data class RemoteEvent(
 /** Ties the remote buttons, their mappings and the camera together. */
 class AppState(activity: ComponentActivity) : RemoteInputManager.Listener {
 
+    private val prefs = activity.getSharedPreferences("app_settings", Context.MODE_PRIVATE)
+
     val store = ButtonMappingStore(activity)
     val camera = UpmeraCamera(activity, activity.lifecycleScope)
 
@@ -41,6 +46,24 @@ class AppState(activity: ComponentActivity) : RemoteInputManager.Listener {
     var learned by mutableStateOf<Trigger?>(null)
 
     val profileKey: String get() = currentDevice ?: PHONE_PROFILE
+
+    /** Debug mode: shows every raw button input on screen. Saved across launches. */
+    var debugMode by mutableStateOf(prefs.getBoolean(KEY_DEBUG, false)); private set
+
+    /** Most recent raw inputs, oldest first. Collected only in debug mode. */
+    val debugLog = mutableStateListOf<DebugEntry>()
+
+    fun updateDebugMode(enabled: Boolean) {
+        debugMode = enabled
+        prefs.edit().putBoolean(KEY_DEBUG, enabled).apply()
+        if (!enabled) debugLog.clear()
+    }
+
+    override fun onDebug(entry: DebugEntry) {
+        if (!debugMode) return
+        debugLog.add(entry)
+        while (debugLog.size > DEBUG_LOG_SIZE) debugLog.removeAt(0)
+    }
 
     fun startLearning() {
         learned = null
@@ -68,18 +91,30 @@ class AppState(activity: ComponentActivity) : RemoteInputManager.Listener {
         return (store.mappingFor(profileKey)[trigger] ?: CameraAction.NONE) != CameraAction.NONE
     }
 
-    override fun onTrigger(trigger: Trigger) {
+    override fun onTrigger(trigger: Trigger): String {
         if (learning) {
             learning = false
             learned = trigger
-            return
+            return "학습됨: ${trigger.label}"
         }
         val action = store.mappingFor(profileKey)[trigger] ?: CameraAction.NONE
         lastEvent = RemoteEvent(trigger, action, currentDevice)
-        if (screen == Screen.CAMERA) camera.perform(action)
+        return when {
+            action == CameraAction.NONE -> "${trigger.label}: 매칭 없음"
+            screen != Screen.CAMERA -> "${trigger.label}: ${action.label} (설정 화면이라 실행 안 함)"
+            else -> {
+                camera.perform(action)
+                "${trigger.label}: ${action.label}"
+            }
+        }
     }
 
     override fun onAudioDeviceChanged(bluetoothName: String?) {
         currentDevice = bluetoothName
+    }
+
+    private companion object {
+        const val KEY_DEBUG = "debug_mode"
+        const val DEBUG_LOG_SIZE = 12
     }
 }

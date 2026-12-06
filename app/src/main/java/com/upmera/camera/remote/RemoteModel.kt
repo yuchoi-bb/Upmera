@@ -88,3 +88,19 @@ const val PHONE_PROFILE = "__phone__"
 
 fun profileDisplayName(profile: String): String =
     if (profile == PHONE_PROFILE) "휴대폰 (이어폰 미연결)" else profile
+
+/** One line of the debug log: a raw input and what the app did with it. */
+data class DebugEntry(
+    val route: Route,
+    val raw: String,
+    val result: String,
+    val timeMillis: Long = System.currentTimeMillis(),
+) {
+    enum class Route(val label: String) {
+        KEY("키"),
+        SESSION("세션"),
+        TRANSPORT("제어"),
+        VOLUME("볼륨"),
+        DEVICE("기기"),
+    }
+}

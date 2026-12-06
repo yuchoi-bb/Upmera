@@ -37,6 +37,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -147,6 +148,25 @@ fun RemoteSettingsScreen(state: AppState, onBack: () -> Unit) {
                                 }
                             }
                         }
+                    }
+                }
+
+                Card {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("디버그 모드", color = Color.White, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "들어오는 버튼 신호의 실제 값(키 코드, 경로, 처리 결과)을 카메라 화면 오른쪽 아래에 보여줘요.",
+                                color = Dim,
+                                fontSize = 13.sp,
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Switch(checked = state.debugMode, onCheckedChange = state::updateDebugMode)
+                    }
+                    if (state.debugMode) {
+                        Spacer(Modifier.height(10.dp))
+                        DebugLog(state, Modifier.fillMaxWidth(), maxWidth = 1000.dp, lines = 6)
                     }
                 }
 
