@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.lifecycleScope
+import com.upmera.camera.camera.BurstSettings
 import com.upmera.camera.camera.UpmeraCamera
 import com.upmera.camera.remote.ButtonMappingStore
 import com.upmera.camera.remote.CameraAction
@@ -64,6 +65,27 @@ class AppState(activity: ComponentActivity) : RemoteInputManager.Listener {
         prefs.edit().putLong(KEY_REMOTE_DELAY, remoteDelayMs).apply()
     }
 
+    /** Photos per remote press (1 = off) and the gap between them. */
+    var burstCount by mutableStateOf(prefs.getInt(KEY_BURST_COUNT, 1)); private set
+    var burstIntervalMs by mutableStateOf(prefs.getLong(KEY_BURST_INTERVAL, 1_000L)); private set
+
+    fun updateBurstCount(count: Int) {
+        burstCount = count.coerceIn(1, MAX_BURST_COUNT)
+        prefs.edit().putInt(KEY_BURST_COUNT, burstCount).apply()
+    }
+
+    fun updateBurstInterval(ms: Long) {
+        burstIntervalMs = ms.coerceIn(200L, 10_000L)
+        prefs.edit().putLong(KEY_BURST_INTERVAL, burstIntervalMs).apply()
+    }
+
+    /** What a remote press of [action] does with the current settings, e.g. "연속 10장 촬영 (3초 후)". */
+    fun remoteActionLabel(action: CameraAction): String {
+        val base = if (action == CameraAction.PHOTO && burstCount > 1) "연속 ${burstCount}장 촬영" else action.label
+        val delayed = remoteDelayMs > 0 && (action == CameraAction.PHOTO || action == CameraAction.VIDEO)
+        return if (delayed) "$base (${formatDelay(remoteDelayMs)} 후)" else base
+    }
+
     fun updateDebugMode(enabled: Boolean) {
         debugMode = enabled
         prefs.edit().putBoolean(KEY_DEBUG, enabled).apply()
@@ -114,10 +136,9 @@ class AppState(activity: ComponentActivity) : RemoteInputManager.Listener {
             action == CameraAction.NONE -> "${trigger.label}: 매칭 없음"
             screen != Screen.CAMERA -> "${trigger.label}: ${action.label} (설정 화면이라 실행 안 함)"
             else -> {
-                val delayed = remoteDelayMs > 0 && !camera.isRecording &&
-                    (action == CameraAction.PHOTO || action == CameraAction.VIDEO)
-                camera.perform(action, remoteDelayMs)
-                "${trigger.label}: ${action.label}" + if (delayed) " (${formatDelay(remoteDelayMs)} 후)" else ""
+                val label = remoteActionLabel(action)
+                camera.perform(action, remoteDelayMs, BurstSettings(burstCount, burstIntervalMs))
+                "${trigger.label}: $label"
             }
         }
     }
@@ -131,6 +152,9 @@ class AppState(activity: ComponentActivity) : RemoteInputManager.Listener {
         const val DEBUG_LOG_SIZE = 12
         const val KEY_REMOTE_DELAY = "remote_delay_ms"
         const val MAX_REMOTE_DELAY_MS = 60_000L
+        const val KEY_BURST_COUNT = "burst_count"
+        const val KEY_BURST_INTERVAL = "burst_interval_ms"
+        const val MAX_BURST_COUNT = 50
     }
 }
 

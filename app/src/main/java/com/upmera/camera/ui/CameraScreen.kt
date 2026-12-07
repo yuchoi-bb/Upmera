@@ -112,6 +112,7 @@ fun CameraScreen(state: AppState) {
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 if (camera.isRecording) RecordingTimer(camera.recordingSeconds)
+                camera.burstProgress?.let { (shot, total) -> BurstIndicator(shot, total) }
                 RemoteEventChip(state)
             }
             MessageBanner(camera, Modifier.align(Alignment.BottomCenter).padding(bottom = 64.dp))
@@ -281,12 +282,10 @@ private fun RemoteEventChip(state: AppState) {
     }
     AnimatedVisibility(visible = visible && event != null, enter = fadeIn(), exit = fadeOut()) {
         event ?: return@AnimatedVisibility
-        val delayed = state.remoteDelayMs > 0 &&
-            (event.action == CameraAction.PHOTO || event.action == CameraAction.VIDEO)
-        val result = when {
-            event.action == CameraAction.NONE -> "매칭 없음 · 🎧 설정에서 연결"
-            delayed -> "${event.action.label} (${formatDelay(state.remoteDelayMs)} 후)"
-            else -> event.action.label
+        val result = if (event.action == CameraAction.NONE) {
+            "매칭 없음 · 🎧 설정에서 연결"
+        } else {
+            state.remoteActionLabel(event.action)
         }
         Surface(
             modifier = Modifier.padding(top = 8.dp),
@@ -430,4 +429,16 @@ private fun openGallery(context: Context, camera: UpmeraCamera) {
         }
     }
     camera.message = "갤러리를 열지 못했어요 (${lastError?.javaClass?.simpleName})"
+}
+
+@Composable
+private fun BurstIndicator(shot: Int, total: Int) {
+    Surface(shape = RoundedCornerShape(6.dp), color = Accent) {
+        Text(
+            "연속 촬영 $shot / $total",
+            color = Color.Black,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+        )
+    }
 }

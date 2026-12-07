@@ -54,6 +54,9 @@ enum class AspectSetting(val label: String, val ratio: Float, val strategy: Aspe
 
 data class SavedMedia(val uri: Uri, val mimeType: String)
 
+/** Remote burst: [count] photos, [intervalMs] apart. count <= 1 means off. */
+data class BurstSettings(val count: Int, val intervalMs: Long)
+
 /**
  * The camera itself, built on CameraX's [LifecycleCameraController] (preview,
  * pinch zoom, tap-to-focus and device-orientation handling come with it).
@@ -71,6 +74,7 @@ class UpmeraCamera(private val context: Context, private val scope: CoroutineSco
     private val sound = TickSound()
     private var recording: Recording? = null
     private var countdownJob: Job? = null
+    private var burstJob: Job? = null
     private var bound = false
 
     var mode by mutableStateOf(CaptureMode.PHOTO); private set
@@ -81,6 +85,9 @@ class UpmeraCamera(private val context: Context, private val scope: CoroutineSco
     var isRecording by mutableStateOf(false); private set
     var recordingSeconds by mutableLongStateOf(0L); private set
     var countdown by mutableStateOf<Int?>(null); private set
+
+    /** (shot number, total) while a burst is running. */
+    var burstProgress by mutableStateOf<Pair<Int, Int>?>(null); private set
     var thumbnail by mutableStateOf<Bitmap?>(null); private set
     var lastMedia by mutableStateOf<SavedMedia?>(null); private set
 
@@ -107,10 +114,22 @@ class UpmeraCamera(private val context: Context, private val scope: CoroutineSco
      * (or the start of a video) waits that long with a countdown; with 0 photos
      * follow the on-screen timer.
      */
-    fun perform(action: CameraAction, remoteDelayMs: Long = 0) {
+    fun perform(action: CameraAction, remoteDelayMs: Long = 0, burst: BurstSettings? = null) {
+        // Any remote press during a burst stops it.
+        if (burstJob?.isActive == true) {
+            cancelBurst()
+            message = "연속 촬영을 멈췄어요"
+            return
+        }
         when (action) {
-            CameraAction.PHOTO ->
-                capturePhoto(if (remoteDelayMs > 0) remoteDelayMs else timerSeconds * 1_000L)
+            CameraAction.PHOTO -> {
+                val delayMs = if (remoteDelayMs > 0) remoteDelayMs else timerSeconds * 1_000L
+                if (burst != null && burst.count > 1 && !isRecording) {
+                    startBurst(delayMs, burst)
+                } else {
+                    capturePhoto(delayMs)
+                }
+            }
             CameraAction.VIDEO ->
                 if (isRecording || countdown != null || remoteDelayMs <= 0) {
                     toggleRecording()
@@ -158,18 +177,50 @@ class UpmeraCamera(private val context: Context, private val scope: CoroutineSco
         }
     }
 
+    /** Countdown (if any), then [BurstSettings.count] photos with a clearly audible shutter. */
+    private fun startBurst(delayMs: Long, burst: BurstSettings) {
+        if (countdown != null) {
+            cancelCountdown()
+            return
+        }
+        if (delayMs > 0) runCountdown(delayMs) { runBurst(burst) } else runBurst(burst)
+    }
+
+    private fun runBurst(burst: BurstSettings) {
+        burstJob = scope.launch {
+            try {
+                for (i in 1..burst.count) {
+                    burstProgress = i to burst.count
+                    takePhotoNow(loud = true)
+                    if (i < burst.count) delay(burst.intervalMs)
+                }
+                delay(400)
+                sound.play(TickSound.Kind.BURST_DONE)
+            } finally {
+                burstProgress = null
+                burstJob = null
+            }
+        }
+    }
+
+    private fun cancelBurst() {
+        burstJob?.cancel()
+        burstJob = null
+        burstProgress = null
+    }
+
     private fun cancelCountdown() {
         countdownJob?.cancel()
         countdownJob = null
         countdown = null
     }
 
-    private fun takePhotoNow() {
+    private fun takePhotoNow(loud: Boolean = false) {
         val values = mediaValues("image/jpeg", "jpg")
         val options = ImageCapture.OutputFileOptions.Builder(
             context.contentResolver, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values,
         ).build()
-        sound.play(TickSound.Kind.SHUTTER)
+        sound.play(if (loud) TickSound.Kind.SHUTTER_LOUD else TickSound.Kind.SHUTTER)
         shutterTick++
         controller.takePicture(options, mainExecutor, object : ImageCapture.OnImageSavedCallback {
             override fun onImageSaved(output: ImageCapture.OutputFileResults) {
@@ -190,6 +241,7 @@ class UpmeraCamera(private val context: Context, private val scope: CoroutineSco
             return
         }
         cancelCountdown()
+        cancelBurst()
         val options = MediaStoreOutputOptions.Builder(
             context.contentResolver, MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
         ).setContentValues(mediaValues("video/mp4", "mp4")).build()

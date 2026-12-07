@@ -130,6 +130,8 @@ fun RemoteSettingsScreen(state: AppState, onBack: () -> Unit) {
 
                 RemoteDelayCard(state)
 
+                BurstCard(state)
+
                 val others = profiles.keys.filter { it != profile }
                 if (others.isNotEmpty()) {
                     Card {
@@ -424,4 +426,85 @@ private fun parseDelayInput(text: String): Long? {
     val seconds = text.trim().replace(',', '.').toDoubleOrNull() ?: return null
     if (seconds < 0 || seconds > 60) return null
     return Math.round(seconds * 10) * 100L
+}
+
+private val BURST_PRESETS = listOf(1, 3, 5, 10)
+private val BURST_INTERVAL_PRESETS_MS = listOf(500L, 1_000L, 2_000L)
+
+/** Number of photos per remote press and the gap between them. */
+@Composable
+private fun BurstCard(state: AppState) {
+    val focus = LocalFocusManager.current
+    var input by remember(state.burstCount) { mutableStateOf(state.burstCount.toString()) }
+    val parsed = input.trim().toIntOrNull()?.takeIf { it in 1..50 }
+    val error = input.isNotBlank() && parsed == null
+
+    fun apply() {
+        parsed?.let { state.updateBurstCount(it) }
+        focus.clearFocus()
+    }
+
+    Card {
+        Text("연속 촬영", color = Color.White, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "이어폰 버튼으로 사진을 찍을 때, 지연 시간이 끝나면 정한 장수만큼 연속으로 찍어요. " +
+                "멀리서도 알 수 있게 장마다 큰 셔터 소리가 나고, 다 찍으면 ‘띠딩’ 소리가 나요. " +
+                "연속 촬영 중에 버튼을 누르면 멈춰요.",
+            color = Dim,
+            fontSize = 13.sp,
+        )
+        Spacer(Modifier.height(10.dp))
+        Text("장수", color = Color.White, fontSize = 13.sp)
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            BURST_PRESETS.forEach { count ->
+                FilterChip(
+                    selected = state.burstCount == count,
+                    onClick = { state.updateBurstCount(count) },
+                    label = { Text(if (count == 1) "끔 (1장)" else "${count}장") },
+                )
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                value = input,
+                onValueChange = { input = it.filter(Char::isDigit).take(2) },
+                modifier = Modifier.weight(1f),
+                singleLine = true,
+                label = { Text("직접 입력 (장)") },
+                suffix = { Text("장") },
+                isError = error,
+                supportingText = { Text(if (error) "1~50 사이 숫자를 입력해 주세요" else "1~50장") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { apply() }),
+            )
+            Spacer(Modifier.width(8.dp))
+            Button(onClick = ::apply, enabled = parsed != null && parsed != state.burstCount) { Text("적용") }
+        }
+        Text("간격", color = Color.White, fontSize = 13.sp)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            BURST_INTERVAL_PRESETS_MS.forEach { ms ->
+                FilterChip(
+                    selected = state.burstIntervalMs == ms,
+                    onClick = { state.updateBurstInterval(ms) },
+                    label = { Text(formatDelay(ms)) },
+                    enabled = state.burstCount > 1,
+                )
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            if (state.burstCount > 1) {
+                "현재: 버튼 → " + state.remoteActionLabel(CameraAction.PHOTO) +
+                    ", ${formatDelay(state.burstIntervalMs)} 간격"
+            } else {
+                "현재: 끔 (한 장씩)"
+            },
+            color = Accent,
+            fontSize = 13.sp,
+        )
+    }
 }
