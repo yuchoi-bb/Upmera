@@ -15,6 +15,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,6 +39,8 @@ import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Timer10
 import androidx.compose.material.icons.filled.Timer3
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
@@ -56,6 +59,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -121,8 +125,9 @@ fun CameraScreen(state: AppState) {
             }
         }
 
+        BurstToggle(state)
         ModeSelector(camera)
-        BottomControls(camera)
+        BottomControls(camera, onShutter = state::shutter)
     }
 }
 
@@ -340,7 +345,7 @@ private fun ModeSelector(camera: UpmeraCamera) {
 }
 
 @Composable
-private fun BottomControls(camera: UpmeraCamera) {
+private fun BottomControls(camera: UpmeraCamera, onShutter: () -> Unit) {
     val context = LocalContext.current
     Row(
         Modifier.fillMaxWidth().padding(start = 32.dp, end = 32.dp, bottom = 24.dp, top = 4.dp),
@@ -366,7 +371,7 @@ private fun BottomControls(camera: UpmeraCamera) {
             }
         }
 
-        ShutterButton(camera)
+        ShutterButton(camera, onShutter)
 
         IconButton(
             onClick = camera::switchCamera,
@@ -379,7 +384,7 @@ private fun BottomControls(camera: UpmeraCamera) {
 }
 
 @Composable
-private fun ShutterButton(camera: UpmeraCamera) {
+private fun ShutterButton(camera: UpmeraCamera, onClick: () -> Unit) {
     val video = camera.mode == CaptureMode.VIDEO || camera.isRecording
     Box(
         Modifier
@@ -387,7 +392,7 @@ private fun ShutterButton(camera: UpmeraCamera) {
             .border(4.dp, Color.White, CircleShape)
             .padding(8.dp)
             .clip(CircleShape)
-            .clickable(onClick = camera::shutter),
+            .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         when {
@@ -440,5 +445,58 @@ private fun BurstIndicator(shot: Int, total: Int) {
             fontWeight = FontWeight.Bold,
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
         )
+    }
+}
+
+/**
+ * "연속 촬영" checkbox above the mode selector (photo mode only). Count and
+ * interval are set in the earphone settings.
+ */
+@Composable
+private fun BurstToggle(state: AppState) {
+    val camera = state.camera
+    if (camera.mode != CaptureMode.PHOTO) return
+    val enabled = !camera.isRecording && camera.burstProgress == null
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp),
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        Row(
+            Modifier
+                .clip(RoundedCornerShape(50))
+                .background(if (state.burstEnabled) Accent.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.08f))
+                .toggleable(
+                    value = state.burstEnabled,
+                    enabled = enabled,
+                    role = Role.Checkbox,
+                    onValueChange = state::updateBurstEnabled,
+                )
+                .padding(start = 4.dp, end = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Checkbox(
+                checked = state.burstEnabled,
+                onCheckedChange = null,
+                enabled = enabled,
+                colors = CheckboxDefaults.colors(
+                    checkedColor = Accent,
+                    checkmarkColor = Color.Black,
+                    uncheckedColor = Color.White.copy(alpha = 0.7f),
+                ),
+                modifier = Modifier.size(36.dp),
+            )
+            Text(
+                if (state.burstEnabled) {
+                    "연속 촬영 ${state.burstCount}장 · ${formatDelay(state.burstIntervalMs)} 간격"
+                } else {
+                    "연속 촬영"
+                },
+                color = if (state.burstEnabled) Accent else Color.White.copy(alpha = 0.85f),
+                fontSize = 13.sp,
+                fontWeight = if (state.burstEnabled) FontWeight.SemiBold else FontWeight.Normal,
+            )
+        }
     }
 }

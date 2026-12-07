@@ -65,12 +65,33 @@ class AppState(activity: ComponentActivity) : RemoteInputManager.Listener {
         prefs.edit().putLong(KEY_REMOTE_DELAY, remoteDelayMs).apply()
     }
 
-    /** Photos per remote press (1 = off) and the gap between them. */
-    var burstCount by mutableStateOf(prefs.getInt(KEY_BURST_COUNT, 1)); private set
+    /**
+     * Burst on/off is the checkbox on the camera screen; count and interval are set in
+     * the earphone settings. Applies to the shutter button and remote photo buttons.
+     */
+    var burstEnabled by mutableStateOf(
+        // 0.4.0 had no switch: a saved count above 1 meant burst was on.
+        prefs.getBoolean(KEY_BURST_ENABLED, prefs.getInt(KEY_BURST_COUNT, 1) > 1),
+    ); private set
+    var burstCount by mutableStateOf(
+        prefs.getInt(KEY_BURST_COUNT, DEFAULT_BURST_COUNT).takeIf { it >= 2 } ?: DEFAULT_BURST_COUNT,
+    ); private set
     var burstIntervalMs by mutableStateOf(prefs.getLong(KEY_BURST_INTERVAL, 1_000L)); private set
 
+    /** Burst to use for the next photo, or null when the checkbox is off. */
+    val burstSettings: BurstSettings?
+        get() = if (burstEnabled) BurstSettings(burstCount, burstIntervalMs) else null
+
+    fun updateBurstEnabled(enabled: Boolean) {
+        burstEnabled = enabled
+        prefs.edit().putBoolean(KEY_BURST_ENABLED, enabled).apply()
+    }
+
+    /** Shutter button on the screen. */
+    fun shutter() = camera.shutter(burstSettings)
+
     fun updateBurstCount(count: Int) {
-        burstCount = count.coerceIn(1, MAX_BURST_COUNT)
+        burstCount = count.coerceIn(2, MAX_BURST_COUNT)
         prefs.edit().putInt(KEY_BURST_COUNT, burstCount).apply()
     }
 
@@ -81,7 +102,7 @@ class AppState(activity: ComponentActivity) : RemoteInputManager.Listener {
 
     /** What a remote press of [action] does with the current settings, e.g. "연속 10장 촬영 (3초 후)". */
     fun remoteActionLabel(action: CameraAction): String {
-        val base = if (action == CameraAction.PHOTO && burstCount > 1) "연속 ${burstCount}장 촬영" else action.label
+        val base = if (action == CameraAction.PHOTO && burstEnabled) "연속 ${burstCount}장 촬영" else action.label
         val delayed = remoteDelayMs > 0 && (action == CameraAction.PHOTO || action == CameraAction.VIDEO)
         return if (delayed) "$base (${formatDelay(remoteDelayMs)} 후)" else base
     }
@@ -137,7 +158,7 @@ class AppState(activity: ComponentActivity) : RemoteInputManager.Listener {
             screen != Screen.CAMERA -> "${trigger.label}: ${action.label} (설정 화면이라 실행 안 함)"
             else -> {
                 val label = remoteActionLabel(action)
-                camera.perform(action, remoteDelayMs, BurstSettings(burstCount, burstIntervalMs))
+                camera.perform(action, remoteDelayMs, burstSettings)
                 "${trigger.label}: $label"
             }
         }
@@ -152,7 +173,9 @@ class AppState(activity: ComponentActivity) : RemoteInputManager.Listener {
         const val DEBUG_LOG_SIZE = 12
         const val KEY_REMOTE_DELAY = "remote_delay_ms"
         const val MAX_REMOTE_DELAY_MS = 60_000L
+        const val KEY_BURST_ENABLED = "burst_enabled"
         const val KEY_BURST_COUNT = "burst_count"
+        const val DEFAULT_BURST_COUNT = 10
         const val KEY_BURST_INTERVAL = "burst_interval_ms"
         const val MAX_BURST_COUNT = 50
     }

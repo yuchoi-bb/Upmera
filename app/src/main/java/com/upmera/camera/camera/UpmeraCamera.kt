@@ -142,7 +142,18 @@ class UpmeraCamera(private val context: Context, private val scope: CoroutineSco
     }
 
     /** Shutter button in the current mode. */
-    fun shutter() = if (mode == CaptureMode.PHOTO && !isRecording) capturePhoto() else toggleRecording()
+    fun shutter(burst: BurstSettings? = null) {
+        if (burstJob?.isActive == true) {
+            cancelBurst()
+            message = "연속 촬영을 멈췄어요"
+            return
+        }
+        when {
+            mode != CaptureMode.PHOTO || isRecording -> toggleRecording()
+            burst != null && burst.count > 1 -> startBurst(timerSeconds * 1_000L, burst)
+            else -> capturePhoto()
+        }
+    }
 
     /** Takes a photo after [delayMs]; pressing again during the countdown cancels it. */
     fun capturePhoto(delayMs: Long = timerSeconds * 1_000L) {

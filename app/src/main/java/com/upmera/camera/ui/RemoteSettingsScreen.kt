@@ -428,15 +428,15 @@ private fun parseDelayInput(text: String): Long? {
     return Math.round(seconds * 10) * 100L
 }
 
-private val BURST_PRESETS = listOf(1, 3, 5, 10)
+private val BURST_PRESETS = listOf(3, 5, 10, 20)
 private val BURST_INTERVAL_PRESETS_MS = listOf(500L, 1_000L, 2_000L)
 
-/** Number of photos per remote press and the gap between them. */
+/** Burst details: number of photos and the gap between them (on/off is on the camera screen). */
 @Composable
 private fun BurstCard(state: AppState) {
     val focus = LocalFocusManager.current
     var input by remember(state.burstCount) { mutableStateOf(state.burstCount.toString()) }
-    val parsed = input.trim().toIntOrNull()?.takeIf { it in 1..50 }
+    val parsed = input.trim().toIntOrNull()?.takeIf { it in 2..50 }
     val error = input.isNotBlank() && parsed == null
 
     fun apply() {
@@ -448,9 +448,10 @@ private fun BurstCard(state: AppState) {
         Text("연속 촬영", color = Color.White, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(4.dp))
         Text(
-            "이어폰 버튼으로 사진을 찍을 때, 지연 시간이 끝나면 정한 장수만큼 연속으로 찍어요. " +
-                "멀리서도 알 수 있게 장마다 큰 셔터 소리가 나고, 다 찍으면 ‘띠딩’ 소리가 나요. " +
-                "연속 촬영 중에 버튼을 누르면 멈춰요.",
+            "카메라 화면의 ‘연속 촬영’ 체크박스로 켜고 끄고, 여기서는 장수와 간격을 정해요. " +
+                "켜져 있으면 셔터 버튼이나 이어폰 버튼으로 찍을 때 정한 장수만큼 연속으로 찍어요 " +
+                "(이어폰은 지연 시간이 끝난 뒤). 장마다 큰 셔터 소리가 나고, 다 찍으면 ‘띠딩’ 소리가 나요. " +
+                "찍는 중에 버튼을 다시 누르면 멈춰요.",
             color = Dim,
             fontSize = 13.sp,
         )
@@ -464,7 +465,7 @@ private fun BurstCard(state: AppState) {
                 FilterChip(
                     selected = state.burstCount == count,
                     onClick = { state.updateBurstCount(count) },
-                    label = { Text(if (count == 1) "끔 (1장)" else "${count}장") },
+                    label = { Text("${count}장") },
                 )
             }
         }
@@ -477,7 +478,7 @@ private fun BurstCard(state: AppState) {
                 label = { Text("직접 입력 (장)") },
                 suffix = { Text("장") },
                 isError = error,
-                supportingText = { Text(if (error) "1~50 사이 숫자를 입력해 주세요" else "1~50장") },
+                supportingText = { Text(if (error) "2~50 사이 숫자를 입력해 주세요" else "2~50장") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { apply() }),
             )
@@ -491,17 +492,16 @@ private fun BurstCard(state: AppState) {
                     selected = state.burstIntervalMs == ms,
                     onClick = { state.updateBurstInterval(ms) },
                     label = { Text(formatDelay(ms)) },
-                    enabled = state.burstCount > 1,
                 )
             }
         }
         Spacer(Modifier.height(4.dp))
         Text(
-            if (state.burstCount > 1) {
-                "현재: 버튼 → " + state.remoteActionLabel(CameraAction.PHOTO) +
-                    ", ${formatDelay(state.burstIntervalMs)} 간격"
+            if (state.burstEnabled) {
+                "현재: 켜짐 · ${state.burstCount}장, ${formatDelay(state.burstIntervalMs)} 간격"
             } else {
-                "현재: 끔 (한 장씩)"
+                "현재: 꺼짐 (카메라 화면 체크박스로 켜기) · ${state.burstCount}장, " +
+                    "${formatDelay(state.burstIntervalMs)} 간격으로 설정됨"
             },
             color = Accent,
             fontSize = 13.sp,
