@@ -56,6 +56,14 @@ class AppState(activity: ComponentActivity) : RemoteInputManager.Listener {
     /** Most recent raw inputs, oldest first. Collected only in debug mode. */
     val debugLog = mutableStateListOf<DebugEntry>()
 
+    /** Wait after a remote button press before shooting. 0 = use the screen timer. */
+    var remoteDelayMs by mutableStateOf(prefs.getLong(KEY_REMOTE_DELAY, 0L)); private set
+
+    fun updateRemoteDelay(ms: Long) {
+        remoteDelayMs = ms.coerceIn(0L, MAX_REMOTE_DELAY_MS)
+        prefs.edit().putLong(KEY_REMOTE_DELAY, remoteDelayMs).apply()
+    }
+
     fun updateDebugMode(enabled: Boolean) {
         debugMode = enabled
         prefs.edit().putBoolean(KEY_DEBUG, enabled).apply()
@@ -106,8 +114,10 @@ class AppState(activity: ComponentActivity) : RemoteInputManager.Listener {
             action == CameraAction.NONE -> "${trigger.label}: 매칭 없음"
             screen != Screen.CAMERA -> "${trigger.label}: ${action.label} (설정 화면이라 실행 안 함)"
             else -> {
-                camera.perform(action)
-                "${trigger.label}: ${action.label}"
+                val delayed = remoteDelayMs > 0 && !camera.isRecording &&
+                    (action == CameraAction.PHOTO || action == CameraAction.VIDEO)
+                camera.perform(action, remoteDelayMs)
+                "${trigger.label}: ${action.label}" + if (delayed) " (${formatDelay(remoteDelayMs)} 후)" else ""
             }
         }
     }
@@ -119,5 +129,11 @@ class AppState(activity: ComponentActivity) : RemoteInputManager.Listener {
     private companion object {
         const val KEY_DEBUG = "debug_mode"
         const val DEBUG_LOG_SIZE = 12
+        const val KEY_REMOTE_DELAY = "remote_delay_ms"
+        const val MAX_REMOTE_DELAY_MS = 60_000L
     }
 }
+
+/** 3000 → "3초", 2500 → "2.5초". */
+fun formatDelay(ms: Long): String =
+    if (ms % 1_000 == 0L) "${ms / 1_000}초" else "${ms / 1_000}.${(ms % 1_000) / 100}초"

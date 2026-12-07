@@ -1,6 +1,16 @@
 package com.upmera.camera.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import com.upmera.camera.formatDelay
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -79,7 +89,7 @@ fun RemoteSettingsScreen(state: AppState, onBack: () -> Unit) {
             }
 
             Column(
-                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+                Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 DeviceCard(state)
@@ -117,6 +127,8 @@ fun RemoteSettingsScreen(state: AppState, onBack: () -> Unit) {
                         }
                     }
                 }
+
+                RemoteDelayCard(state)
 
                 val others = profiles.keys.filter { it != profile }
                 if (others.isNotEmpty()) {
@@ -339,4 +351,77 @@ private fun HelpItem(title: String, body: String) {
         Text(title, color = Accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
         Text(body, color = Dim, fontSize = 13.sp, style = MaterialTheme.typography.bodySmall)
     }
+}
+
+private val DELAY_PRESETS_MS = listOf(0L, 1_000L, 2_000L, 3_000L, 5_000L, 10_000L)
+
+/** Wait time after a remote button press, chosen from presets or typed in. */
+@Composable
+private fun RemoteDelayCard(state: AppState) {
+    val focus = LocalFocusManager.current
+    var input by remember(state.remoteDelayMs) { mutableStateOf(delayInputText(state.remoteDelayMs)) }
+    val parsed = parseDelayInput(input)
+    val error = input.isNotBlank() && parsed == null
+
+    fun apply() {
+        parsed?.let { state.updateRemoteDelay(it) }
+        focus.clearFocus()
+    }
+
+    Card {
+        Text("촬영 지연 시간", color = Color.White, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "이어폰 버튼을 누른 뒤 이 시간만큼 카운트다운하고 찍어요 (동영상은 시작할 때만). " +
+                "카운트다운 중에 다시 누르면 취소돼요. ‘끔’이면 화면의 타이머 설정을 따라요.",
+            color = Dim,
+            fontSize = 13.sp,
+        )
+        Spacer(Modifier.height(10.dp))
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            DELAY_PRESETS_MS.forEach { ms ->
+                FilterChip(
+                    selected = state.remoteDelayMs == ms,
+                    onClick = { state.updateRemoteDelay(ms) },
+                    label = { Text(if (ms == 0L) "끔" else formatDelay(ms)) },
+                )
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                value = input,
+                onValueChange = { input = it.take(5) },
+                modifier = Modifier.weight(1f),
+                singleLine = true,
+                label = { Text("직접 입력 (초)") },
+                suffix = { Text("초") },
+                isError = error,
+                supportingText = { Text(if (error) "0~60 사이 숫자를 입력해 주세요" else "예: 2.5 · 최대 60초") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { apply() }),
+            )
+            Spacer(Modifier.width(8.dp))
+            Button(onClick = ::apply, enabled = parsed != null && parsed != state.remoteDelayMs) { Text("적용") }
+        }
+        Text(
+            if (state.remoteDelayMs > 0) "현재: 버튼을 누르고 ${formatDelay(state.remoteDelayMs)} 후 촬영"
+            else "현재: 끔 (화면 타이머를 따름)",
+            color = Accent,
+            fontSize = 13.sp,
+        )
+    }
+}
+
+private fun delayInputText(ms: Long): String =
+    if (ms == 0L) "0" else formatDelay(ms).removeSuffix("초")
+
+/** "2.5" → 2500 ms; null unless 0..60 s. Rounded to 0.1 s. */
+private fun parseDelayInput(text: String): Long? {
+    val seconds = text.trim().replace(',', '.').toDoubleOrNull() ?: return null
+    if (seconds < 0 || seconds > 60) return null
+    return Math.round(seconds * 10) * 100L
 }

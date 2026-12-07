@@ -13,12 +13,13 @@ import kotlin.math.sin
  */
 class TickSound {
 
-    enum class Kind { SHUTTER, RECORD_START, RECORD_STOP }
+    enum class Kind { SHUTTER, RECORD_START, RECORD_STOP, COUNTDOWN }
 
     private val tracks: Map<Kind, AudioTrack> = mapOf(
         Kind.SHUTTER to build(tick(2_600.0) + silence(0.05) + tick(2_000.0)),
         Kind.RECORD_START to build(tick(1_800.0) + silence(0.07) + tick(2_400.0)),
         Kind.RECORD_STOP to build(tick(2_400.0) + silence(0.07) + tick(1_600.0)),
+        Kind.COUNTDOWN to build(tick(1_500.0, amplitude = 0.12)),
     ).mapNotNull { (k, t) -> t?.let { k to it } }.toMap()
 
     fun play(kind: Kind) {
@@ -33,12 +34,12 @@ class TickSound {
     fun release() = tracks.values.forEach { it.release() }
 
     /** ~12 ms sine burst with a fast decay, at low volume. */
-    private fun tick(freq: Double): ShortArray {
+    private fun tick(freq: Double, amplitude: Double = AMPLITUDE): ShortArray {
         val n = (RATE * 0.012).toInt()
         return ShortArray(n) { i ->
             val t = i.toDouble() / RATE
             val envelope = exp(-t * 400.0)
-            (sin(2 * PI * freq * t) * envelope * AMPLITUDE * Short.MAX_VALUE).toInt().toShort()
+            (sin(2 * PI * freq * t) * envelope * amplitude * Short.MAX_VALUE).toInt().toShort()
         }
     }
 

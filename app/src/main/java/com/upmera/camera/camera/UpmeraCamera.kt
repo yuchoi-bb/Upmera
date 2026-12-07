@@ -102,11 +102,21 @@ class UpmeraCamera(private val context: Context, private val scope: CoroutineSco
         controller.bindToLifecycle(owner)
     }
 
-    /** Runs an action triggered by a remote button. */
-    fun perform(action: CameraAction) {
+    /**
+     * Runs an action triggered by a remote button. With [remoteDelayMs] > 0 a photo
+     * (or the start of a video) waits that long with a countdown; with 0 photos
+     * follow the on-screen timer.
+     */
+    fun perform(action: CameraAction, remoteDelayMs: Long = 0) {
         when (action) {
-            CameraAction.PHOTO -> capturePhoto()
-            CameraAction.VIDEO -> toggleRecording()
+            CameraAction.PHOTO ->
+                capturePhoto(if (remoteDelayMs > 0) remoteDelayMs else timerSeconds * 1_000L)
+            CameraAction.VIDEO ->
+                if (isRecording || countdown != null || remoteDelayMs <= 0) {
+                    toggleRecording()
+                } else {
+                    runCountdown(remoteDelayMs) { toggleRecording() }
+                }
             CameraAction.SWITCH_CAMERA -> switchCamera()
             CameraAction.NONE -> Unit
         }
@@ -115,22 +125,36 @@ class UpmeraCamera(private val context: Context, private val scope: CoroutineSco
     /** Shutter button in the current mode. */
     fun shutter() = if (mode == CaptureMode.PHOTO && !isRecording) capturePhoto() else toggleRecording()
 
-    fun capturePhoto() {
+    /** Takes a photo after [delayMs]; pressing again during the countdown cancels it. */
+    fun capturePhoto(delayMs: Long = timerSeconds * 1_000L) {
         if (countdown != null) {
             cancelCountdown()
             return
         }
-        if (timerSeconds == 0 || isRecording) {
+        if (delayMs <= 0 || isRecording) {
             takePhotoNow()
             return
         }
+        runCountdown(delayMs) { takePhotoNow() }
+    }
+
+    /** Shows a countdown with a soft tick each second, then runs [then]. */
+    private fun runCountdown(totalMs: Long, then: () -> Unit) {
+        cancelCountdown()
         countdownJob = scope.launch {
-            for (s in timerSeconds downTo 1) {
-                countdown = s
-                delay(1_000)
+            var remaining = totalMs
+            while (remaining > 0) {
+                val seconds = ((remaining + 999) / 1_000).toInt()
+                countdown = seconds
+                sound.play(TickSound.Kind.COUNTDOWN)
+                // First step covers any fraction (e.g. 2.5 s → 0.5 s, then 1 s, 1 s).
+                val step = remaining - (seconds - 1) * 1_000L
+                delay(step)
+                remaining -= step
             }
             countdown = null
-            takePhotoNow()
+            countdownJob = null
+            then()
         }
     }
 

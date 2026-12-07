@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
@@ -62,6 +63,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.upmera.camera.AppState
 import com.upmera.camera.Screen
+import com.upmera.camera.formatDelay
 import com.upmera.camera.camera.CaptureMode
 import com.upmera.camera.camera.FlashSetting
 import com.upmera.camera.camera.UpmeraCamera
@@ -159,11 +161,27 @@ private fun TopBar(state: AppState) {
             onClick = camera::toggleAspect,
         )
         IconButton(onClick = { state.screen = Screen.REMOTE_SETTINGS }) {
-            Icon(
-                Icons.Filled.Headphones,
-                contentDescription = "이어폰 버튼 설정",
-                tint = if (state.currentDevice != null) Accent else Color.White,
-            )
+            Box {
+                Icon(
+                    Icons.Filled.Headphones,
+                    contentDescription = "이어폰 버튼 설정",
+                    tint = if (state.currentDevice != null) Accent else Color.White,
+                )
+                if (state.remoteDelayMs > 0) {
+                    // Remote delay badge, e.g. "3초".
+                    Text(
+                        formatDelay(state.remoteDelayMs),
+                        color = Color.Black,
+                        fontSize = 8.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .offset(x = 10.dp, y = 6.dp)
+                            .background(Accent, RoundedCornerShape(4.dp))
+                            .padding(horizontal = 3.dp),
+                    )
+                }
+            }
         }
     }
 }
@@ -263,7 +281,13 @@ private fun RemoteEventChip(state: AppState) {
     }
     AnimatedVisibility(visible = visible && event != null, enter = fadeIn(), exit = fadeOut()) {
         event ?: return@AnimatedVisibility
-        val result = if (event.action == CameraAction.NONE) "매칭 없음 · 🎧 설정에서 연결" else event.action.label
+        val delayed = state.remoteDelayMs > 0 &&
+            (event.action == CameraAction.PHOTO || event.action == CameraAction.VIDEO)
+        val result = when {
+            event.action == CameraAction.NONE -> "매칭 없음 · 🎧 설정에서 연결"
+            delayed -> "${event.action.label} (${formatDelay(state.remoteDelayMs)} 후)"
+            else -> event.action.label
+        }
         Surface(
             modifier = Modifier.padding(top = 8.dp),
             shape = RoundedCornerShape(50),
