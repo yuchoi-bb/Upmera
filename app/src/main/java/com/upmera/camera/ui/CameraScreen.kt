@@ -109,6 +109,24 @@ fun CameraScreen(state: AppState) {
                     )
                 }
                 ZoomChips(camera, Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp))
+
+                when (camera.mode) {
+                    CaptureMode.DOCUMENT -> ScanHint(
+                        "셔터를 누르면 문서 스캔이 시작돼요 · 테두리 자동 인식 · PDF 저장",
+                        Modifier.align(Alignment.TopCenter).padding(top = 12.dp),
+                    )
+                    CaptureMode.BARCODE -> {
+                        val result = camera.barcodeResult
+                        if (result == null) {
+                            ScanHint("QR 코드나 바코드를 비춰주세요", Modifier.align(Alignment.TopCenter).padding(top = 12.dp))
+                        } else {
+                            BarcodeResultCard(result, onRescan = camera::resumeBarcodeScan, Modifier.align(Alignment.BottomCenter))
+                        }
+                    }
+                    else -> Unit
+                }
+                // Always composed: registers the scanner launcher (also used by remote buttons).
+                DocumentScanHost(state, Modifier.align(Alignment.BottomCenter))
             }
 
             Column(
@@ -329,16 +347,16 @@ private fun ModeSelector(camera: UpmeraCamera) {
         Modifier.fillMaxWidth().padding(vertical = 10.dp),
         horizontalArrangement = Arrangement.Center,
     ) {
-        listOf(CaptureMode.PHOTO to "사진", CaptureMode.VIDEO to "동영상").forEach { (mode, label) ->
+        CaptureMode.entries.forEach { mode ->
             val selected = camera.mode == mode
             Text(
-                label,
+                mode.label,
                 color = if (selected) Accent else Color.White.copy(alpha = if (camera.isRecording) 0.3f else 0.8f),
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
                 modifier = Modifier
                     .clip(RoundedCornerShape(50))
                     .clickable(enabled = !camera.isRecording) { camera.changeMode(mode) }
-                    .padding(horizontal = 18.dp, vertical = 6.dp),
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
             )
         }
     }
@@ -400,6 +418,14 @@ private fun ShutterButton(camera: UpmeraCamera, onClick: () -> Unit) {
                 Modifier.size(26.dp).clip(RoundedCornerShape(5.dp)).background(Color(0xFFE53935)),
             )
             video -> Box(Modifier.fillMaxSize().clip(CircleShape).background(Color(0xFFE53935)))
+            camera.mode == CaptureMode.DOCUMENT -> Box(
+                Modifier.fillMaxSize().clip(CircleShape).background(Color.White),
+                contentAlignment = Alignment.Center,
+            ) { ScanShutterIcon(barcode = false) }
+            camera.mode == CaptureMode.BARCODE -> Box(
+                Modifier.fillMaxSize().clip(CircleShape).background(Color.White.copy(alpha = 0.15f)),
+                contentAlignment = Alignment.Center,
+            ) { ScanShutterIcon(barcode = true) }
             else -> Box(Modifier.fillMaxSize().clip(CircleShape).background(Color.White))
         }
     }

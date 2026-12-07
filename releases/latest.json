@@ -1,5 +1,5 @@
 {
-  "version": "0.4.1",
+  "version": "0.5.0",
   "apk": "releases/Upmera.apk",
-  "notes": "카메라 화면에 연속 촬영 체크박스 추가 (세부 설정은 🎧 설정)"
+  "notes": "문서 스캔 모드, 바코드(QR) 읽기 모드 추가"
 }

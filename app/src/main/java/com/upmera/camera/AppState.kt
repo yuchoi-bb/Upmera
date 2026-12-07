@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.lifecycleScope
 import com.upmera.camera.camera.BurstSettings
+import com.upmera.camera.camera.CaptureMode
 import com.upmera.camera.camera.UpmeraCamera
 import com.upmera.camera.remote.ButtonMappingStore
 import com.upmera.camera.remote.CameraAction
@@ -87,8 +88,15 @@ class AppState(activity: ComponentActivity) : RemoteInputManager.Listener {
         prefs.edit().putBoolean(KEY_BURST_ENABLED, enabled).apply()
     }
 
+    /** Opens the document scanner; set by the camera screen while it is shown. */
+    var launchDocumentScan: (() -> Unit)? = null
+
     /** Shutter button on the screen. */
-    fun shutter() = camera.shutter(burstSettings)
+    fun shutter() = when (camera.mode) {
+        CaptureMode.DOCUMENT -> launchDocumentScan?.invoke() ?: Unit
+        CaptureMode.BARCODE -> camera.resumeBarcodeScan()
+        else -> camera.shutter(burstSettings)
+    }
 
     fun updateBurstCount(count: Int) {
         burstCount = count.coerceIn(2, MAX_BURST_COUNT)
@@ -156,6 +164,15 @@ class AppState(activity: ComponentActivity) : RemoteInputManager.Listener {
         return when {
             action == CameraAction.NONE -> "${trigger.label}: 매칭 없음"
             screen != Screen.CAMERA -> "${trigger.label}: ${action.label} (설정 화면이라 실행 안 함)"
+            // In scan modes a photo/video button does that mode's job instead.
+            camera.mode == CaptureMode.DOCUMENT && action != CameraAction.SWITCH_CAMERA -> {
+                launchDocumentScan?.invoke()
+                "${trigger.label}: 문서 스캔"
+            }
+            camera.mode == CaptureMode.BARCODE && action != CameraAction.SWITCH_CAMERA -> {
+                camera.resumeBarcodeScan()
+                "${trigger.label}: 바코드 다시 읽기"
+            }
             else -> {
                 val label = remoteActionLabel(action)
                 camera.perform(action, remoteDelayMs, burstSettings)

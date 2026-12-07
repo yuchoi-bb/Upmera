@@ -29,6 +29,9 @@ import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
 import com.upmera.camera.remote.CameraAction
+import com.upmera.camera.scan.BarcodeAnalyzer
+import com.upmera.camera.scan.BarcodeResult
+import java.util.concurrent.Executors
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -39,7 +42,12 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-enum class CaptureMode { PHOTO, VIDEO }
+enum class CaptureMode(val label: String) {
+    DOCUMENT("문서"),
+    PHOTO("사진"),
+    VIDEO("동영상"),
+    BARCODE("바코드"),
+}
 
 enum class FlashSetting(val cameraXMode: Int) {
     OFF(ImageCapture.FLASH_MODE_OFF),
@@ -75,6 +83,13 @@ class UpmeraCamera(private val context: Context, private val scope: CoroutineSco
     private var recording: Recording? = null
     private var countdownJob: Job? = null
     private var burstJob: Job? = null
+    private val analysisExecutor = Executors.newSingleThreadExecutor()
+    private val barcodeAnalyzer = BarcodeAnalyzer { barcode ->
+        mainExecutor.execute {
+            barcodeResult = BarcodeResult.from(barcode)
+            sound.play(TickSound.Kind.SHUTTER)
+        }
+    }
     private var bound = false
 
     var mode by mutableStateOf(CaptureMode.PHOTO); private set
@@ -85,6 +100,9 @@ class UpmeraCamera(private val context: Context, private val scope: CoroutineSco
     var isRecording by mutableStateOf(false); private set
     var recordingSeconds by mutableLongStateOf(0L); private set
     var countdown by mutableStateOf<Int?>(null); private set
+
+    /** Code found in barcode mode; scanning pauses until [resumeBarcodeScan]. */
+    var barcodeResult by mutableStateOf<BarcodeResult?>(null); private set
 
     /** (shot number, total) while a burst is running. */
     var burstProgress by mutableStateOf<Pair<Int, Int>?>(null); private set
@@ -149,7 +167,8 @@ class UpmeraCamera(private val context: Context, private val scope: CoroutineSco
             return
         }
         when {
-            mode != CaptureMode.PHOTO || isRecording -> toggleRecording()
+            mode == CaptureMode.VIDEO || isRecording -> toggleRecording()
+            mode != CaptureMode.PHOTO -> Unit // document/barcode are handled by the UI
             burst != null && burst.count > 1 -> startBurst(timerSeconds * 1_000L, burst)
             else -> capturePhoto()
         }
@@ -317,8 +336,26 @@ class UpmeraCamera(private val context: Context, private val scope: CoroutineSco
     fun changeMode(newMode: CaptureMode) {
         if (isRecording || newMode == mode) return
         cancelCountdown()
+        cancelBurst()
+        val wasBarcode = mode == CaptureMode.BARCODE
         mode = newMode
         applyResolution()
+        if (newMode == CaptureMode.BARCODE) {
+            // Preview + frame analysis only, so the barcode reader gets frames.
+            controller.setEnabledUseCases(CameraController.IMAGE_ANALYSIS)
+            controller.setImageAnalysisAnalyzer(analysisExecutor, barcodeAnalyzer)
+            resumeBarcodeScan()
+        } else if (wasBarcode) {
+            controller.clearImageAnalysisAnalyzer()
+            controller.setEnabledUseCases(CameraController.IMAGE_CAPTURE or CameraController.VIDEO_CAPTURE)
+            barcodeResult = null
+        }
+    }
+
+    /** Hides the last result and looks for the next code. */
+    fun resumeBarcodeScan() {
+        barcodeResult = null
+        barcodeAnalyzer.resume()
     }
 
     fun cycleFlash() {
@@ -348,6 +385,8 @@ class UpmeraCamera(private val context: Context, private val scope: CoroutineSco
     fun release() {
         recording?.stop()
         recording = null
+        barcodeAnalyzer.close()
+        analysisExecutor.shutdown()
         sound.release()
     }
 
