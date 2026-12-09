@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Cameraswitch
 import androidx.compose.material.icons.filled.FlashAuto
 import androidx.compose.material.icons.filled.FlashOff
@@ -184,6 +185,18 @@ private fun TopBar(state: AppState) {
             enabled = camera.mode == CaptureMode.PHOTO && !camera.isRecording,
             onClick = camera::toggleAspect,
         )
+        // Debug mode on/off (shows raw button inputs at the bottom-right).
+        IconButton(onClick = {
+            val enable = !state.debugMode
+            state.updateDebugMode(enable)
+            state.camera.message = if (enable) "디버그 모드 켜짐" else "디버그 모드 꺼짐"
+        }) {
+            Icon(
+                Icons.Filled.BugReport,
+                contentDescription = if (state.debugMode) "디버그 모드 끄기" else "디버그 모드 켜기",
+                tint = if (state.debugMode) Accent else Color.White.copy(alpha = 0.6f),
+            )
+        }
         IconButton(onClick = { state.screen = Screen.REMOTE_SETTINGS }) {
             Box {
                 Icon(

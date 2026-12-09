@@ -1,5 +1,5 @@
 {
-  "version": "0.5.0",
+  "version": "0.5.1",
   "apk": "releases/Upmera.apk",
-  "notes": "문서 스캔 모드, 바코드(QR) 읽기 모드 추가"
+  "notes": "카메라 화면 위쪽 🐞 버튼으로 디버그 모드 켜기/끄기"
 }
