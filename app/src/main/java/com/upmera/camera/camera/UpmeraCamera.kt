@@ -11,6 +11,11 @@ import android.net.Uri
 import android.provider.MediaStore
 import android.util.Size
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.FocusMeteringAction
+import androidx.camera.core.MeteringPointFactory
+import androidx.exifinterface.media.ExifInterface
+import java.util.concurrent.TimeUnit
+import kotlin.math.roundToInt
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.resolutionselector.AspectRatioStrategy
@@ -75,8 +80,12 @@ class UpmeraCamera(private val context: Context, private val scope: CoroutineSco
     val controller = LifecycleCameraController(context).apply {
         setEnabledUseCases(CameraController.IMAGE_CAPTURE or CameraController.VIDEO_CAPTURE)
         isPinchToZoomEnabled = true
-        isTapToFocusEnabled = true
+        // Focus is done in focusAt() so the UI can show where and whether it focused.
+        isTapToFocusEnabled = false
     }
+
+    /** How the phone is really held, also when it lies flat over a document. */
+    val orientation = DeviceOrientation(context)
 
     private val mainExecutor = ContextCompat.getMainExecutor(context)
     private val sound = TickSound()
@@ -125,6 +134,66 @@ class UpmeraCamera(private val context: Context, private val scope: CoroutineSco
         applyResolution()
         controller.imageCaptureFlashMode = flash.cameraXMode
         controller.bindToLifecycle(owner)
+        owner.lifecycle.addObserver(orientation)
+    }
+
+    // ---- Focus and exposure ----
+
+    enum class FocusState { FOCUSING, FOCUSED, FAILED }
+
+    /** Last tap position in preview pixels, and the focus result there. */
+    var focusPoint by mutableStateOf<Pair<Float, Float>?>(null); private set
+    var focusState by mutableStateOf(FocusState.FOCUSING); private set
+
+    /** Increments on every tap, so the UI can restart its fade-out timer. */
+    var focusTick by mutableIntStateOf(0); private set
+
+    /** Exposure compensation index (0 = automatic). */
+    var exposureIndex by mutableIntStateOf(0); private set
+
+    /** Focuses and meters at (x, y) of the preview. */
+    fun focusAt(meteringPoints: MeteringPointFactory, x: Float, y: Float) {
+        val control = controller.cameraControl ?: return
+        val point = meteringPoints.createPoint(x, y)
+        val action = FocusMeteringAction.Builder(
+            point,
+            FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE or FocusMeteringAction.FLAG_AWB,
+        ).setAutoCancelDuration(5, TimeUnit.SECONDS).build()
+        focusPoint = x to y
+        focusState = FocusState.FOCUSING
+        focusTick++
+        val tick = focusTick
+        val future = control.startFocusAndMetering(action)
+        future.addListener({
+            if (tick != focusTick) return@addListener
+            val ok = runCatching { future.get().isFocusSuccessful }.getOrDefault(false)
+            focusState = if (ok) FocusState.FOCUSED else FocusState.FAILED
+        }, mainExecutor)
+    }
+
+    /** Supported exposure compensation indexes, or null if not adjustable. */
+    val exposureRange: IntRange?
+        get() = controller.cameraInfo?.exposureState
+            ?.takeIf { it.isExposureCompensationSupported }
+            ?.exposureCompensationRange?.let { it.lower..it.upper }
+
+    /** EV per index step (e.g. 1/3). */
+    val exposureStep: Float
+        get() = controller.cameraInfo?.exposureState?.exposureCompensationStep?.toFloat() ?: 0f
+
+    fun setExposure(index: Int) {
+        val range = exposureRange ?: return
+        val clamped = index.coerceIn(range)
+        controller.cameraControl?.setExposureCompensationIndex(clamped)
+        exposureIndex = clamped
+    }
+
+    /** Darkens by about 1 EV (more if already darkened), to bring back reflected areas. */
+    fun reduceGlare() {
+        val step = exposureStep.takeIf { it > 0f } ?: return
+        val oneEv = (1f / step).roundToInt().coerceAtLeast(1)
+        setExposure(minOf(exposureIndex, 0) - oneEv)
+        message = "밝기 ${String.format(Locale.US, "%.1f", exposureIndex * step)} EV"
     }
 
     /**
@@ -239,6 +308,17 @@ class UpmeraCamera(private val context: Context, private val scope: CoroutineSco
         burstProgress = null
     }
 
+    /** Turns a saved JPEG by updating its EXIF orientation (no re-encoding). */
+    private fun rotateExif(uri: Uri, degrees: Int) {
+        runCatching {
+            context.contentResolver.openFileDescriptor(uri, "rw")?.use { pfd ->
+                val exif = ExifInterface(pfd.fileDescriptor)
+                exif.rotate(degrees)
+                exif.saveAttributes()
+            }
+        }.onFailure { android.util.Log.w("UpmeraCamera", "EXIF rotate failed", it) }
+    }
+
     private fun cancelCountdown() {
         countdownJob?.cancel()
         countdownJob = null
@@ -252,9 +332,19 @@ class UpmeraCamera(private val context: Context, private val scope: CoroutineSco
         ).build()
         sound.play(if (loud) TickSound.Kind.SHUTTER_LOUD else TickSound.Kind.SHUTTER)
         shutterTick++
+        // Decided at the shutter moment: how the phone was held then.
+        val extraRotation = orientation.extraRotationDegrees(lensFacing == CameraSelector.LENS_FACING_FRONT)
         controller.takePicture(options, mainExecutor, object : ImageCapture.OnImageSavedCallback {
             override fun onImageSaved(output: ImageCapture.OutputFileResults) {
-                output.savedUri?.let { onSaved(SavedMedia(it, "image/jpeg")) }
+                val uri = output.savedUri ?: return
+                if (extraRotation == 0) {
+                    onSaved(SavedMedia(uri, "image/jpeg"))
+                    return
+                }
+                scope.launch {
+                    withContext(Dispatchers.IO) { rotateExif(uri, extraRotation) }
+                    onSaved(SavedMedia(uri, "image/jpeg"))
+                }
             }
 
             override fun onError(exception: ImageCaptureException) {
@@ -331,6 +421,8 @@ class UpmeraCamera(private val context: Context, private val scope: CoroutineSco
         if (!available) return
         controller.cameraSelector = selector
         lensFacing = next
+        exposureIndex = 0
+        focusPoint = null
     }
 
     fun changeMode(newMode: CaptureMode) {

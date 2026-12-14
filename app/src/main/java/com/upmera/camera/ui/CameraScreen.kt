@@ -57,6 +57,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.livedata.observeAsState
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -90,6 +91,22 @@ fun CameraScreen(state: AppState) {
         TopBar(state)
         UpdateBanner(state.updater)
 
+        var previewView by remember { mutableStateOf<PreviewView?>(null) }
+        val glare = rememberGlare(
+            previewView,
+            active = state.screen == Screen.CAMERA && !camera.isRecording &&
+                (camera.mode == CaptureMode.PHOTO || camera.mode == CaptureMode.DOCUMENT),
+        )
+        // Focus ring and brightness slider stay for 4 s after the last touch.
+        var controlsTick by remember { mutableIntStateOf(0) }
+        var controlsVisible by remember { mutableStateOf(false) }
+        LaunchedEffect(camera.focusTick, controlsTick) {
+            if (camera.focusTick == 0 && controlsTick == 0) return@LaunchedEffect
+            controlsVisible = true
+            delay(4_000)
+            controlsVisible = false
+        }
+
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             Box(
                 Modifier
@@ -103,10 +120,27 @@ fun CameraScreen(state: AppState) {
                             scaleType = PreviewView.ScaleType.FILL_CENTER
                             controller = camera.controller
                             addSwipeToSwitchCamera(camera)
-                        }
+                        }.also { previewView = it }
                     },
                 )
                 ShutterFlash(camera.shutterTick)
+                GlareOverlay(glare)
+                FocusRing(camera, controlsVisible)
+                if (controlsVisible) {
+                    ExposureSlider(
+                        camera,
+                        onInteract = { controlsTick++ },
+                        modifier = Modifier.align(Alignment.TopCenter).padding(top = 52.dp),
+                    )
+                }
+                GlareHint(
+                    visible = glare != null && camera.countdown == null && camera.burstProgress == null,
+                    onReduce = {
+                        camera.reduceGlare()
+                        controlsTick++
+                    },
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 60.dp, start = 12.dp, end = 12.dp),
+                )
                 camera.countdown?.let {
                     Text(
                         "$it",
@@ -548,15 +582,21 @@ private fun BurstToggle(state: AppState) {
 }
 
 /**
- * Swipe up or down on the preview switches front/back camera (like the Samsung
- * camera). The listener only watches: tap-to-focus and pinch zoom still work.
+ * Tap to focus there; swipe up or down to switch front/back camera (like the
+ * Samsung camera). Pinch zoom is left to PreviewView.
  */
 @SuppressLint("ClickableViewAccessibility")
 private fun PreviewView.addSwipeToSwitchCamera(camera: UpmeraCamera) {
     val density = resources.displayMetrics.density
     val minDistance = 80 * density
     val minVelocity = ViewConfiguration.get(context).scaledMinimumFlingVelocity * 2f
+    val view = this
     val detector = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
+        override fun onSingleTapUp(e: MotionEvent): Boolean {
+            camera.focusAt(view.meteringPointFactory, e.x, e.y)
+            return true
+        }
+
         override fun onFling(e1: MotionEvent?, e2: MotionEvent, velocityX: Float, velocityY: Float): Boolean {
             val start = e1 ?: return false
             val dy = e2.y - start.y
