@@ -5,6 +5,12 @@ import android.content.Context
 import android.content.Intent
 import android.provider.MediaStore
 import androidx.camera.view.PreviewView
+import kotlin.math.abs
+import androidx.camera.core.CameraSelector
+import android.view.ViewConfiguration
+import android.view.MotionEvent
+import android.view.GestureDetector
+import android.annotation.SuppressLint
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -96,6 +102,7 @@ fun CameraScreen(state: AppState) {
                         PreviewView(ctx).apply {
                             scaleType = PreviewView.ScaleType.FILL_CENTER
                             controller = camera.controller
+                            addSwipeToSwitchCamera(camera)
                         }
                     },
                 )
@@ -537,5 +544,35 @@ private fun BurstToggle(state: AppState) {
                 fontWeight = if (state.burstEnabled) FontWeight.SemiBold else FontWeight.Normal,
             )
         }
+    }
+}
+
+/**
+ * Swipe up or down on the preview switches front/back camera (like the Samsung
+ * camera). The listener only watches: tap-to-focus and pinch zoom still work.
+ */
+@SuppressLint("ClickableViewAccessibility")
+private fun PreviewView.addSwipeToSwitchCamera(camera: UpmeraCamera) {
+    val density = resources.displayMetrics.density
+    val minDistance = 80 * density
+    val minVelocity = ViewConfiguration.get(context).scaledMinimumFlingVelocity * 2f
+    val detector = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
+        override fun onFling(e1: MotionEvent?, e2: MotionEvent, velocityX: Float, velocityY: Float): Boolean {
+            val start = e1 ?: return false
+            val dy = e2.y - start.y
+            val dx = e2.x - start.x
+            val vertical = abs(dy) > minDistance && abs(dy) > abs(dx) * 1.5f && abs(velocityY) > minVelocity
+            if (!vertical || camera.isRecording) return false
+            camera.switchCamera()
+            camera.message = if (camera.lensFacing == CameraSelector.LENS_FACING_FRONT) "전면 카메라" else "후면 카메라"
+            return true
+        }
+    })
+    var multiTouch = false
+    setOnTouchListener { _, event ->
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) multiTouch = false
+        if (event.pointerCount > 1) multiTouch = true // pinch zoom, not a swipe
+        if (!multiTouch) detector.onTouchEvent(event)
+        false // let PreviewView handle focus and zoom as usual
     }
 }

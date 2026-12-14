@@ -1,5 +1,5 @@
 {
-  "version": "0.5.1",
+  "version": "0.5.2",
   "apk": "releases/Upmera.apk",
-  "notes": "카메라 화면 위쪽 🐞 버튼으로 디버그 모드 켜기/끄기"
+  "notes": "화면을 위/아래로 쓸어서 전면·후면 카메라 전환"
 }
