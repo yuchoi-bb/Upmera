@@ -308,6 +308,47 @@ class UpmeraCamera(private val context: Context, private val scope: CoroutineSco
         burstProgress = null
     }
 
+    private var recordingExtraRotation = 0
+
+    /** Turns a saved MP4 by rewriting its rotation matrix (no re-encoding). */
+    private fun rotateVideo(uri: Uri, degrees: Int) {
+        runCatching {
+            context.contentResolver.openFileDescriptor(uri, "rw")?.use { pfd ->
+                val input = java.io.FileInputStream(pfd.fileDescriptor).channel
+                val output = java.io.FileOutputStream(pfd.fileDescriptor).channel
+                val io = object : Mp4Rotation.Io {
+                    override val size: Long = input.size()
+                    override fun read(position: Long, length: Int): ByteArray {
+                        val buffer = java.nio.ByteBuffer.allocate(length)
+                        while (buffer.hasRemaining() && input.read(buffer, position + buffer.position()) >= 0) Unit
+                        return buffer.array()
+                    }
+                    override fun write(position: Long, bytes: ByteArray) {
+                        val buffer = java.nio.ByteBuffer.wrap(bytes)
+                        while (buffer.hasRemaining()) output.write(buffer, position + buffer.position())
+                    }
+                }
+                if (Mp4Rotation.rotate(io, degrees) == null) {
+                    android.util.Log.w("UpmeraCamera", "video rotation: MP4 layout not recognised")
+                }
+                output.force(true)
+            }
+            rescan(uri)
+        }.onFailure { android.util.Log.w("UpmeraCamera", "video rotate failed", it) }
+    }
+
+    /**
+     * Makes MediaStore re-read a file we changed, so the gallery picks up the new
+     * orientation (it caches it). Toggling IS_PENDING triggers a rescan.
+     */
+    private fun rescan(uri: Uri) {
+        runCatching {
+            val resolver = context.contentResolver
+            resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 1) }, null, null)
+            resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+        }.onFailure { android.util.Log.w("UpmeraCamera", "rescan failed", it) }
+    }
+
     /** Turns a saved JPEG by updating its EXIF orientation (no re-encoding). */
     private fun rotateExif(uri: Uri, degrees: Int) {
         runCatching {
@@ -316,6 +357,7 @@ class UpmeraCamera(private val context: Context, private val scope: CoroutineSco
                 exif.rotate(degrees)
                 exif.saveAttributes()
             }
+            rescan(uri)
         }.onFailure { android.util.Log.w("UpmeraCamera", "EXIF rotate failed", it) }
     }
 
@@ -372,6 +414,8 @@ class UpmeraCamera(private val context: Context, private val scope: CoroutineSco
         if (!hasMic) message = "마이크 권한이 없어 소리 없이 녹화해요"
 
         if (flash == FlashSetting.ON) controller.enableTorch(true)
+        // How the phone is held at the start decides the video's orientation.
+        recordingExtraRotation = orientation.extraRotationDegrees(lensFacing == CameraSelector.LENS_FACING_FRONT)
         recording = try {
             controller.startRecording(options, audio, mainExecutor) { event -> onRecordEvent(event) }
         } catch (e: RuntimeException) {
@@ -397,7 +441,13 @@ class UpmeraCamera(private val context: Context, private val scope: CoroutineSco
                 controller.enableTorch(false)
                 sound.play(TickSound.Kind.RECORD_STOP)
                 val uri = event.outputResults.outputUri
-                if (uri != Uri.EMPTY) {
+                val extra = recordingExtraRotation
+                if (uri != Uri.EMPTY && extra != 0) {
+                    scope.launch {
+                        withContext(Dispatchers.IO) { rotateVideo(uri, extra) }
+                        onSaved(SavedMedia(uri, "video/mp4"))
+                    }
+                } else if (uri != Uri.EMPTY) {
                     onSaved(SavedMedia(uri, "video/mp4"))
                 } else if (event.hasError()) {
                     message = "동영상을 저장하지 못했어요 (${event.error})"
