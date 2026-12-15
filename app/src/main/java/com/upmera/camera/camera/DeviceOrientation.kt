@@ -54,23 +54,7 @@ class DeviceOrientation(context: Context) : DefaultLifecycleObserver, SensorEven
     }
 
     override fun onSensorChanged(event: SensorEvent) {
-        val x = event.values[0]
-        val y = event.values[1]
-        // About 7° of tilt is enough; below that, keep the last value.
-        if (hypot(x, y) < MIN_TILT) return
-        // Same convention as OrientationEventListener: 0 = upright, 90 = turned clockwise.
-        val degrees = ((90 - Math.toDegrees(atan2(-y.toDouble(), x.toDouble())).roundToInt()) % 360 + 360) % 360
-        val candidate = when (degrees) {
-            in 45 until 135 -> Surface.ROTATION_270
-            in 135 until 225 -> Surface.ROTATION_180
-            in 225 until 315 -> Surface.ROTATION_90
-            else -> Surface.ROTATION_0
-        }
-        if (candidate == rotation) return
-        // Hysteresis: only switch once well inside the new quadrant.
-        val center = ((4 - candidate) % 4) * 90
-        val distance = abs(((degrees - center + 540) % 360) - 180)
-        if (distance <= 30) rotation = candidate
+        rotation = nextRotation(event.values[0], event.values[1], event.values[2], rotation)
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
@@ -92,7 +76,41 @@ class DeviceOrientation(context: Context) : DefaultLifecycleObserver, SensorEven
         else -> 0
     }
 
-    private companion object {
-        const val MIN_TILT = 1.2f // m/s², ~7°
+    companion object {
+        private const val MIN_TILT = 1.2f // m/s², ~7°
+
+        /**
+         * New Surface.ROTATION_* from gravity (x, y, z in phone coordinates; z > 0 when
+         * the screen faces up), given the [current] one.
+         *
+         * - Tilted clearly (the same ~26° rule as Android/CameraX): follow it.
+         * - Nearly flat with the screen up (back camera looking down at a document):
+         *   follow small tilts (~7°), but only between portrait and landscape — never
+         *   flip upside down from such a small tilt.
+         * - Nearly flat with the screen down (e.g. a selfie held overhead): keep
+         *   [current]. Here a tilt just past horizontal flips the sign of y and would
+         *   look like "upside down" although the user did not turn the phone.
+         */
+        fun nextRotation(x: Float, y: Float, z: Float, current: Int): Int {
+            val tilt = hypot(x, y)
+            val clearlyTilted = tilt * tilt * 4 >= z * z
+            if (!clearlyTilted && (z <= 0f || tilt < MIN_TILT)) return current
+
+            // Same as OrientationEventListener (which negates the accelerometer values):
+            // 0 = upright, 90 = turned clockwise. Upright gravity is (0, +9.8, 0).
+            val degrees = ((90 - Math.toDegrees(atan2(y.toDouble(), -x.toDouble())).roundToInt()) % 360 + 360) % 360
+            val candidate = when (degrees) {
+                in 45 until 135 -> Surface.ROTATION_270
+                in 135 until 225 -> Surface.ROTATION_180
+                in 225 until 315 -> Surface.ROTATION_90
+                else -> Surface.ROTATION_0
+            }
+            if (candidate == current) return current
+            if (!clearlyTilted && (candidate - current + 4) % 4 == 2) return current
+            // Hysteresis: only switch once well inside the new quadrant.
+            val center = ((4 - candidate) % 4) * 90
+            val distance = abs(((degrees - center + 540) % 360) - 180)
+            return if (distance <= 30) candidate else current
+        }
     }
 }
