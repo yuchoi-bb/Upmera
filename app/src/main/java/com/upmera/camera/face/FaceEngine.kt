@@ -45,8 +45,12 @@ class FaceEngine(context: Context) {
         Interpreter(model, Interpreter.Options().setNumThreads(2))
     }
 
-    /** The biggest face of a photo. [ratio] = face width / the photo's short side. */
-    class Analysis(val ratio: Float, val embedding: FloatArray, val crop: Bitmap)
+    /**
+     * The biggest face of a photo. [ratio] = face width / the photo's short side.
+     * [others] = how many other people are in it: faces at least half as wide as the
+     * main one (small faces far in the background don't count).
+     */
+    class Analysis(val ratio: Float, val embedding: FloatArray, val crop: Bitmap, val others: Int)
 
     /** null when there is no face whose eyes and mouth can be found. */
     fun analyze(uri: Uri): Analysis? = analyze(decode(uri))
@@ -55,6 +59,7 @@ class FaceEngine(context: Context) {
         val faces = Tasks.await(detector.process(InputImage.fromBitmap(photo, 0)))
         val face = faces.maxByOrNull { it.boundingBox.width() * it.boundingBox.height() } ?: return null
         val ratio = face.boundingBox.width().toFloat() / min(photo.width, photo.height)
+        val others = faces.count { it !== face && it.boundingBox.width() >= face.boundingBox.width() * OTHER_FACE_SIZE }
 
         // Sorted by x so mirrored selfies work the same as normal photos.
         val eyes = listOfNotNull(face.getLandmark(FaceLandmark.LEFT_EYE), face.getLandmark(FaceLandmark.RIGHT_EYE))
@@ -74,7 +79,7 @@ class FaceEngine(context: Context) {
             drawColor(Color.BLACK)
             drawBitmap(photo, matrix, Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
         }
-        return Analysis(ratio, embed(crop), crop)
+        return Analysis(ratio, embed(crop), crop, others)
     }
 
     /** Face print of an aligned 112×112 face, length 1. */
@@ -118,5 +123,6 @@ class FaceEngine(context: Context) {
         const val MODEL = "face_recognizer.tflite"
         const val EMBEDDING = 128
         const val MAX_SIDE = 1600
+        const val OTHER_FACE_SIZE = 0.5f
     }
 }

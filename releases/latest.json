@@ -1,5 +1,5 @@
 {
-  "version": "0.7.0",
+  "version": "0.7.1",
   "apk": "releases/Upmera.apk",
-  "notes": "얼굴 기록: 내 얼굴 사진은 따로 저장하고 Google 포토에 올리기"
+  "notes": "얼굴 기록은 독사진만: 다른 사람이 같이 나온 사진은 일반 폴더에"
 }

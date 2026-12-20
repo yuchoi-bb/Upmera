@@ -81,10 +81,10 @@ class FaceRecord(context: Context) {
 
     // --- Registering faces ----------------------------------------------------------
 
-    data class EnrollResult(val added: Int, val noFace: Int, val failed: Int)
+    data class EnrollResult(val added: Int, val noFace: Int, val failed: Int, val notSolo: Int)
 
     suspend fun enroll(uris: List<Uri>): EnrollResult = withContext(Dispatchers.Default) {
-        var added = 0; var noFace = 0; var failed = 0
+        var added = 0; var noFace = 0; var failed = 0; var notSolo = 0
         mutex.withLock {
             for (uri in uris) {
                 val result = runCatching { engine.analyze(uri) }
@@ -92,11 +92,13 @@ class FaceRecord(context: Context) {
                 when {
                     result.isFailure -> failed++
                     a == null -> noFace++
+                    // Only solo photos, so another person's face is never registered as mine.
+                    a.others > 0 -> notSolo++
                     else -> withContext(Dispatchers.Main) { store.add(a.embedding, a.crop) }.also { added++ }
                 }
             }
         }
-        EnrollResult(added, noFace, failed)
+        EnrollResult(added, noFace, failed, notSolo)
     }
 
     /** Checks a photo against the registered faces without moving anything. */
@@ -106,7 +108,10 @@ class FaceRecord(context: Context) {
 
     private fun verdict(uri: Uri): FaceVerdict {
         val a = engine.analyze(uri)
-        return FaceVerdict.decide(a?.ratio, a?.let { FaceMath.bestScore(it.embedding, store.embeddings) }, minSize.ratio, level.threshold)
+        return FaceVerdict.decide(
+            a?.ratio, a?.let { FaceMath.bestScore(it.embedding, store.embeddings) },
+            minSize.ratio, level.threshold, a?.others ?: 0,
+        )
     }
 
     // --- Each new photo -------------------------------------------------------------

@@ -128,7 +128,7 @@ private fun OnOffCard(face: FaceRecord) {
             Column(Modifier.weight(1f)) {
                 Title("얼굴 기록 켜기")
                 Spacer(Modifier.height(4.dp))
-                Body("내 얼굴이 크게 나온 사진은 일반 사진 폴더(DCIM/Upmera) 대신 'Pictures/${face.folderName}' 폴더에 저장해요.")
+                Body("내 얼굴이 크게 나온 독사진은 일반 사진 폴더(DCIM/Upmera) 대신 'Pictures/${face.folderName}' 폴더에 저장해요. 다른 사람이 같이 나온 사진은 일반 폴더에 저장돼요.")
             }
             Switch(checked = face.enabled, onCheckedChange = face::updateEnabled)
         }
@@ -154,6 +154,7 @@ private fun EnrollCard(face: FaceRecord) {
             result = buildString {
                 append("${r.added}장 등록했어요.")
                 if (r.noFace > 0) append(" ${r.noFace}장은 얼굴(눈·입)을 찾지 못했어요.")
+                if (r.notSolo > 0) append(" ${r.notSolo}장은 여러 명이 나와서 뺐어요. 혼자 나온 사진만 등록할 수 있어요.")
                 if (r.failed > 0) append(" ${r.failed}장은 열지 못했어요.")
             }
         }
@@ -166,7 +167,7 @@ private fun EnrollCard(face: FaceRecord) {
             Text("${face.store.faces.size}장", color = if (face.store.faces.isEmpty()) Warn else Accent, fontSize = 13.sp)
         }
         Spacer(Modifier.height(4.dp))
-        Body("내 얼굴이 잘 보이는 사진을 3~5장 골라 주세요. 정면, 조금 옆, 안경 쓴 사진, 다른 조명처럼 다양할수록 잘 알아봐요. 사진은 휴대폰 안에만 보관돼요.")
+        Body("내 얼굴이 잘 보이는 독사진을 3~5장 골라 주세요. 정면, 조금 옆, 안경 쓴 사진, 다른 조명처럼 다양할수록 잘 알아봐요. 사진은 휴대폰 안에만 보관돼요.")
         if (face.store.faces.isNotEmpty()) {
             Spacer(Modifier.height(10.dp))
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -235,6 +236,7 @@ private fun CheckCard(face: FaceRecord) {
             result = when (v) {
                 null -> "사진을 열지 못했어요"
                 FaceVerdict.NoFace -> "얼굴을 찾지 못했어요 → 일반 폴더에 저장될 사진이에요"
+                is FaceVerdict.NotSolo -> "독사진이 아니에요 (다른 얼굴 ${v.others}명) → 일반 폴더"
                 is FaceVerdict.TooSmall -> "얼굴이 작아요 (크기 ${pct(v.ratio)}, 기준 ${pct(face.minSize.ratio)}) → 일반 폴더"
                 is FaceVerdict.NotMe -> "내 얼굴이 아니에요 (일치 ${pct(v.score)}, 기준 ${pct(face.level.threshold)}) → 일반 폴더"
                 is FaceVerdict.Me -> "😀 내 얼굴이에요 (일치 ${pct(v.score)}, 크기 ${pct(v.ratio)}) → 얼굴 기록 폴더"

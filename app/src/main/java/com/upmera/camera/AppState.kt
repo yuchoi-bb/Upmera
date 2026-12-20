@@ -68,6 +68,7 @@ class AppState(activity: ComponentActivity) : RemoteInputManager.Listener {
                 if (debugMode) append(" (일치 ${pct(v.score)}, 크기 ${pct(v.ratio)})")
             }
             is FaceVerdict.NotMe -> if (debugMode) "얼굴 기록: 내 얼굴 아님 (일치 ${pct(v.score)}, 기준 ${pct(face.level.threshold)})" else null
+            is FaceVerdict.NotSolo -> if (debugMode) "얼굴 기록: 독사진이 아니에요 (다른 얼굴 ${v.others}명)" else null
             is FaceVerdict.TooSmall -> if (debugMode) "얼굴 기록: 얼굴이 작아요 (${pct(v.ratio)}, 기준 ${pct(face.minSize.ratio)})" else null
             FaceVerdict.NoFace -> if (debugMode) "얼굴 기록: 얼굴을 찾지 못했어요" else null
         }

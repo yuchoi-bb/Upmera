@@ -89,13 +89,16 @@ enum class MinFaceSize(val label: String, val ratio: Float) {
 sealed interface FaceVerdict {
     data object NoFace : FaceVerdict
     data class TooSmall(val ratio: Float) : FaceVerdict
+    /** Other people are in the photo too: face record keeps solo photos only. */
+    data class NotSolo(val others: Int) : FaceVerdict
     data class NotMe(val score: Float, val ratio: Float) : FaceVerdict
     data class Me(val score: Float, val ratio: Float) : FaceVerdict
 
     companion object {
-        fun decide(ratio: Float?, score: Float?, minRatio: Float, threshold: Float): FaceVerdict = when {
+        fun decide(ratio: Float?, score: Float?, minRatio: Float, threshold: Float, others: Int = 0): FaceVerdict = when {
             ratio == null || score == null -> NoFace
             ratio < minRatio -> TooSmall(ratio)
+            others > 0 -> NotSolo(others)
             score >= threshold -> Me(score, ratio)
             else -> NotMe(score, ratio)
         }

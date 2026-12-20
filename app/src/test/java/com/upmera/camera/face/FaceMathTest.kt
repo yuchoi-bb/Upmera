@@ -47,5 +47,7 @@ class FaceMathTest {
         assertTrue(FaceVerdict.decide(0.1f, 0.9f, 0.25f, 0.4f) is FaceVerdict.TooSmall)
         assertTrue(FaceVerdict.decide(0.3f, 0.39f, 0.25f, 0.4f) is FaceVerdict.NotMe)
         assertTrue(FaceVerdict.decide(0.3f, 0.4f, 0.25f, 0.4f) is FaceVerdict.Me)
+        // A matching face with someone else next to it is not a solo photo.
+        assertEquals(FaceVerdict.NotSolo(1), FaceVerdict.decide(0.3f, 0.9f, 0.25f, 0.4f, others = 1))
     }
 }
