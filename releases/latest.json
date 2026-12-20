@@ -1,5 +1,5 @@
 {
-  "version": "0.6.2",
+  "version": "0.7.0",
   "apk": "releases/Upmera.apk",
-  "notes": "사진·동영상이 거꾸로(180°) 저장되던 문제 수정"
+  "notes": "얼굴 기록: 내 얼굴 사진은 따로 저장하고 Google 포토에 올리기"
 }

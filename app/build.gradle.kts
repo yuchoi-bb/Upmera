@@ -24,7 +24,13 @@ android {
 
         // GitHub repository whose releases/latest.json the in-app updater checks.
         buildConfigField("String", "UPDATE_REPO", "\"yuchoi-bb/Upmera\"")
+
+        // The face model's runtime (LiteRT) ships native code; phones only.
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
+
+    // The face model is memory-mapped from the APK, so it must stay uncompressed.
+    androidResources { noCompress += "tflite" }
 
     signingConfigs {
         // Release key from environment variables if given (e.g. CI); otherwise the
@@ -93,4 +99,10 @@ dependencies {
     // Document scanner and barcode reading (ML Kit via Google Play services)
     implementation("com.google.android.gms:play-services-mlkit-document-scanner:16.0.0-beta1")
     implementation("com.google.android.gms:play-services-mlkit-barcode-scanning:18.3.1")
+
+    // Face record: face detection (ML Kit), face embedding (LiteRT), Google Photos upload
+    implementation("com.google.android.gms:play-services-mlkit-face-detection:17.1.0")
+    implementation("com.google.ai.edge.litert:litert:1.4.2")
+    implementation("com.google.android.gms:play-services-auth:21.4.0")
+    implementation("androidx.work:work-runtime-ktx:2.10.5")
 }

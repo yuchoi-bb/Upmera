@@ -19,8 +19,11 @@ import com.upmera.camera.remote.RemoteInputManager
 import com.upmera.camera.remote.Trigger
 import com.upmera.camera.remote.VOLUME_KEYCODES
 import com.upmera.camera.update.AppUpdater
+import com.upmera.camera.face.FaceRecord
+import com.upmera.camera.face.FaceVerdict
+import kotlinx.coroutines.launch
 
-enum class Screen { CAMERA, REMOTE_SETTINGS }
+enum class Screen { CAMERA, REMOTE_SETTINGS, FACE_SETTINGS }
 
 /** A received button signal and what it did, shown briefly on screen. */
 data class RemoteEvent(
@@ -41,6 +44,34 @@ class AppState(activity: ComponentActivity) : RemoteInputManager.Listener {
         .also { AppUpdater.instance = it }
 
     var screen by mutableStateOf(Screen.CAMERA)
+
+    /** Face record: photos of the user's own face go to their own folder (and Google Photos). */
+    val face = FaceRecord(activity)
+
+    init {
+        camera.extraMediaDirs = { listOf(face.relativePath) }
+        camera.onPhotoSaved = { uri ->
+            activity.lifecycleScope.launch {
+                val verdict = face.onPhotoSaved(uri) ?: return@launch
+                describeFace(verdict)?.let { camera.message = it }
+            }
+        }
+    }
+
+    /** Message after the face check; only matches are shown unless debug mode is on. */
+    private fun describeFace(v: FaceVerdict): String? {
+        fun pct(x: Float) = "${(x * 100).toInt()}%"
+        return when (v) {
+            is FaceVerdict.Me -> buildString {
+                append("😀 내 얼굴 인식 → '${face.folderName}' 폴더에 저장")
+                if (face.account != null) append(" · Google 포토에 올릴게요")
+                if (debugMode) append(" (일치 ${pct(v.score)}, 크기 ${pct(v.ratio)})")
+            }
+            is FaceVerdict.NotMe -> if (debugMode) "얼굴 기록: 내 얼굴 아님 (일치 ${pct(v.score)}, 기준 ${pct(face.level.threshold)})" else null
+            is FaceVerdict.TooSmall -> if (debugMode) "얼굴 기록: 얼굴이 작아요 (${pct(v.ratio)}, 기준 ${pct(face.minSize.ratio)})" else null
+            FaceVerdict.NoFace -> if (debugMode) "얼굴 기록: 얼굴을 찾지 못했어요" else null
+        }
+    }
 
     /** Bluetooth name of the connected earphone, or null. */
     var currentDevice by mutableStateOf<String?>(null); private set

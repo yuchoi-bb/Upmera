@@ -124,6 +124,12 @@ class UpmeraCamera(private val context: Context, private val scope: CoroutineSco
     /** One-off message for the user (shown as a snackbar, then cleared). */
     var message by mutableStateOf<String?>(null)
 
+    /** Called with each photo the camera saved (after onSaved). */
+    var onPhotoSaved: ((Uri) -> Unit)? = null
+
+    /** More MediaStore folders (besides [SAVE_DIR]) whose newest item may be the thumbnail. */
+    var extraMediaDirs: () -> List<String> = { emptyList() }
+
     /** Aspect ratio the preview is currently using. */
     val previewAspect: AspectSetting
         get() = if (mode == CaptureMode.VIDEO) AspectSetting.RATIO_16_9 else aspect
@@ -381,11 +387,13 @@ class UpmeraCamera(private val context: Context, private val scope: CoroutineSco
                 val uri = output.savedUri ?: return
                 if (extraRotation == 0) {
                     onSaved(SavedMedia(uri, "image/jpeg"))
+                    onPhotoSaved?.invoke(uri)
                     return
                 }
                 scope.launch {
                     withContext(Dispatchers.IO) { rotateExif(uri, extraRotation) }
                     onSaved(SavedMedia(uri, "image/jpeg"))
+                    onPhotoSaved?.invoke(uri)
                 }
             }
 
@@ -558,6 +566,7 @@ class UpmeraCamera(private val context: Context, private val scope: CoroutineSco
     }
 
     private fun queryLatestMedia(): SavedMedia? {
+        val dirs = listOf(SAVE_DIR) + extraMediaDirs()
         val collections = listOf(
             MediaStore.Images.Media.EXTERNAL_CONTENT_URI to "image/jpeg",
             MediaStore.Video.Media.EXTERNAL_CONTENT_URI to "video/mp4",
@@ -571,8 +580,8 @@ class UpmeraCamera(private val context: Context, private val scope: CoroutineSco
             context.contentResolver.query(
                 collection,
                 projection,
-                "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?",
-                arrayOf("$SAVE_DIR%"),
+                dirs.joinToString(" OR ", "(", ")") { "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?" },
+                dirs.map { "$it%" }.toTypedArray(),
                 "${MediaStore.MediaColumns.DATE_ADDED} DESC",
             )?.use { c ->
                 if (!c.moveToFirst()) return@use null

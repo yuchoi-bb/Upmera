@@ -42,6 +42,7 @@ import androidx.compose.material.icons.filled.Cameraswitch
 import androidx.compose.material.icons.filled.FlashAuto
 import androidx.compose.material.icons.filled.FlashOff
 import androidx.compose.material.icons.filled.FlashOn
+import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Timer10
@@ -236,6 +237,14 @@ private fun TopBar(state: AppState) {
                 Icons.Filled.BugReport,
                 contentDescription = if (state.debugMode) "디버그 모드 끄기" else "디버그 모드 켜기",
                 tint = if (state.debugMode) Accent else Color.White.copy(alpha = 0.6f),
+            )
+        }
+        // Face record settings; yellow while face record is on.
+        IconButton(onClick = { state.screen = Screen.FACE_SETTINGS }) {
+            Icon(
+                Icons.Filled.Face,
+                contentDescription = "얼굴 기록 설정",
+                tint = if (state.face.enabled && state.face.store.faces.isNotEmpty()) Accent else Color.White,
             )
         }
         IconButton(onClick = { state.screen = Screen.REMOTE_SETTINGS }) {

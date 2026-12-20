@@ -17,6 +17,12 @@
 - 휴대폰 볼륨 버튼으로 촬영
 - 작은 "틱" 셔터 소리
 
+**얼굴 기록** (카메라 화면 위쪽 😀 버튼)
+- 내 얼굴 사진을 3~5장 등록하면, 내 얼굴이 일정 크기 이상 나온 사진을 `DCIM/Upmera` 대신 `Pictures/Upmera 얼굴`(이름 변경 가능)에 저장
+- 얼굴 인식은 휴대폰 안에서만 동작 (ML Kit 얼굴 감지 + MobileFaceNet 얼굴 특징). 등록한 얼굴은 앱 내부 저장소에만 보관
+- 인식 기준(엄격·보통·느슨), 최소 얼굴 크기(15·25·40%) 설정, 갤러리 사진으로 미리 확인
+- 다른 Google 계정의 Google 포토 앨범에 자동 업로드 (Photos Library API, `photoslibrary.appendonly` 권한만 사용). 처음 한 번 Google Cloud에서 Android OAuth 클라이언트(패키지 이름 + 서명 SHA-1) 등록 필요. 방법은 앱 설정 화면에 있음
+
 **이어폰 버튼 촬영**
 - 이어폰 버튼 신호(재생/일시정지, 다음 곡, 이전 곡, 볼륨 등)를 받아서 매칭된 동작 실행
 - **학습 모드**: 설정에서 "새 버튼 등록하기" → 이어폰 버튼을 누르면 어떤 신호인지 인식 → 동작 선택
@@ -98,5 +104,8 @@ app/src/main/java/com/upmera/camera/
 │   ├── RemoteInputManager.kt    이어폰 버튼 신호 수집 (키·미디어 세션·볼륨)
 │   ├── RemoteModel.kt           신호(Trigger), 동작(CameraAction), 기본 매칭
 │   └── ButtonMappingStore.kt    이어폰별 매칭 저장
-└── ui/                          Compose 화면 (카메라, 이어폰 버튼 설정)
+├── face/                        얼굴 기록 (얼굴 인식, 폴더 이동, Google 포토 업로드)
+└── ui/                          Compose 화면 (카메라, 이어폰 버튼 설정, 얼굴 기록)
 ```
+
+얼굴 특징 모델 `app/src/main/assets/face_recognizer.tflite`는 Qualcomm AI Hub의 MobileFaceNet TFLite 변환본이에요 (원본 가중치: foamliu/MobileFaceNet, Apache-2.0).
