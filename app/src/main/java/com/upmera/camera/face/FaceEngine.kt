@@ -83,17 +83,18 @@ class FaceEngine(context: Context) {
     }
 
     /**
-     * Head angle of the biggest face, or null if none is big enough.
+     * Head angle of the person in a solo picture; group pictures are only reported as such.
      * [rotation] = clockwise degrees (0/90/180/270) that turn [image] upright.
      */
-    fun pose(image: Bitmap, rotation: Int = 0): HeadPose? {
+    fun pose(image: Bitmap, rotation: Int = 0): PoseReading {
         val faces = Tasks.await(detector.process(InputImage.fromBitmap(image, rotation)))
-        val face = faces.maxByOrNull { it.boundingBox.width() * it.boundingBox.height() } ?: return null
-        if (face.boundingBox.width() < min(image.width, image.height) * MIN_POSE_FACE) return null
-        return HeadPose(face.headEulerAngleX, face.headEulerAngleY, face.headEulerAngleZ)
+        val face = faces.maxByOrNull { it.boundingBox.width() * it.boundingBox.height() } ?: return PoseReading.NoFace
+        if (face.boundingBox.width() < min(image.width, image.height) * MIN_POSE_FACE) return PoseReading.NoFace
+        if (PoseGuide.isGroup(faces.map { it.boundingBox.width() })) return PoseReading.Group
+        return PoseReading.Solo(HeadPose(face.headEulerAngleX, face.headEulerAngleY, face.headEulerAngleZ))
     }
 
-    fun pose(uri: Uri): HeadPose? = pose(decode(uri))
+    fun pose(uri: Uri): PoseReading = pose(decode(uri))
 
     /** Face print of an aligned 112×112 face, length 1. */
     private fun embed(face: Bitmap): FloatArray {

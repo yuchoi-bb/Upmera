@@ -1,6 +1,7 @@
 package com.upmera.camera.ui
 
 import android.graphics.Bitmap
+import android.os.SystemClock
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -26,16 +27,19 @@ import com.upmera.camera.face.FaceRecord
 import com.upmera.camera.face.HeadPose
 import com.upmera.camera.face.PoseAdvice
 import com.upmera.camera.face.PoseGuide
+import com.upmera.camera.face.PoseReading
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
+private const val GROUP_HOLD_MS = 2_000L
+
 data class PoseState(val pose: HeadPose, val advice: PoseAdvice)
 
 /**
- * Checks the head angle in the preview a few times a second; null while no face is seen.
+ * Checks the head angle in the preview a few times a second; null while no face or a group is seen.
  * [imageRotation] = clockwise degrees that turn the preview upright (phone held sideways).
  */
 @Composable
@@ -46,11 +50,12 @@ fun rememberPose(previewView: PreviewView?, face: FaceRecord, active: Boolean, i
         shown = null
         if (previewView == null || !active) return@LaunchedEffect
         var misses = 0
+        var groupUntil = 0L
         while (true) {
             delay(200)
             val frame = previewView.bitmap ?: continue
             val degrees = rotation()
-            val pose = withContext(Dispatchers.Default) {
+            val reading = withContext(Dispatchers.Default) {
                 try {
                     val small = Bitmap.createScaledBitmap(frame, 480, 480 * frame.height / frame.width, true)
                     if (small !== frame) frame.recycle()
@@ -58,11 +63,19 @@ fun rememberPose(previewView: PreviewView?, face: FaceRecord, active: Boolean, i
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    null // e.g. the face module is still downloading
+                    PoseReading.NoFace // e.g. the face module is still downloading
                 }
             }
-            if (pose != null) {
+            val now = SystemClock.uptimeMillis()
+            if (reading == PoseReading.Group) {
+                // Stay quiet a while, in case one of the faces is missed for a moment.
+                groupUntil = now + GROUP_HOLD_MS
+                shown = null
+            } else if (now < groupUntil) {
+                continue
+            } else if (reading is PoseReading.Solo) {
                 misses = 0
+                val pose = reading.pose
                 val advice = PoseGuide.judge(pose, face.targetPitch, wasGood = shown?.advice == PoseAdvice.GOOD)
                 shown = PoseState(pose, advice)
             } else if (++misses >= 2) {

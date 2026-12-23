@@ -8,6 +8,14 @@ import kotlin.math.abs
  */
 data class HeadPose(val pitch: Float, val yaw: Float, val roll: Float)
 
+/** What the angle check saw in a picture. */
+sealed interface PoseReading {
+    data object NoFace : PoseReading
+    /** Several people: the angle guide stays out of the way. */
+    data object Group : PoseReading
+    data class Solo(val pose: HeadPose) : PoseReading
+}
+
 enum class PoseAdvice(val text: String) {
     GOOD("좋아요! 지금 찍으세요"),
     CHIN_DOWN("턱을 조금 내리거나 폰을 올리세요"),
@@ -20,6 +28,15 @@ enum class PoseAdvice(val text: String) {
 object PoseGuide {
     const val DEFAULT_PITCH = 0f
     const val MAX_TARGET_PITCH = 20f
+
+    /** Another face at least this wide, relative to the biggest one, makes it a group photo. */
+    private const val GROUP_FACE_SIZE = 0.3f
+
+    /** [widths] = widths of all faces in the picture. */
+    fun isGroup(widths: List<Int>): Boolean {
+        val biggest = widths.maxOrNull() ?: return false
+        return widths.count { it >= biggest * GROUP_FACE_SIZE } > 1
+    }
 
     private const val PITCH_RANGE = 8f
     private const val YAW_RANGE = 20f

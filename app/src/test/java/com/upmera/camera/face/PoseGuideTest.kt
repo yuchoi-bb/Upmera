@@ -32,4 +32,13 @@ class PoseGuideTest {
         assertEquals(PoseAdvice.GOOD, judge(10f, wasGood = true))
         assertEquals(PoseAdvice.CHIN_DOWN, judge(12f, wasGood = true))
     }
+
+    @Test
+    fun groupPhotos() {
+        assertEquals(false, PoseGuide.isGroup(emptyList()))
+        assertEquals(false, PoseGuide.isGroup(listOf(200)))
+        assertEquals(true, PoseGuide.isGroup(listOf(200, 180)))
+        assertEquals(true, PoseGuide.isGroup(listOf(80, 200))) // someone in the back row
+        assertEquals(false, PoseGuide.isGroup(listOf(200, 40))) // a passer-by far away
+    }
 }

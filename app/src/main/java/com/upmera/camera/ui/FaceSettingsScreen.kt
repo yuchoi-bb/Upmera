@@ -72,6 +72,7 @@ import com.upmera.camera.face.FaceVerdict
 import com.upmera.camera.face.MatchLevel
 import com.upmera.camera.face.MinFaceSize
 import com.upmera.camera.face.PhotosAuth
+import com.upmera.camera.face.PoseReading
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -294,11 +295,15 @@ private fun PoseGuideCard(face: FaceRecord) {
         if (uri == null) return@rememberLauncherForActivityResult
         busy = true
         scope.launch {
-            val pose = face.photoPose(uri)
+            val reading = face.photoPose(uri)
             busy = false
-            result = if (pose == null) "얼굴을 찾지 못했어요. 다른 사진을 골라 주세요." else {
-                face.updateTargetPitch(pose.pitch)
-                "이 사진의 각도를 기준으로 정했어요."
+            result = when (reading) {
+                is PoseReading.Solo -> {
+                    face.updateTargetPitch(reading.pose.pitch)
+                    "이 사진의 각도를 기준으로 정했어요."
+                }
+                PoseReading.Group -> "여러 명이 나온 사진이에요. 독사진을 골라 주세요."
+                PoseReading.NoFace, null -> "얼굴을 찾지 못했어요. 다른 사진을 골라 주세요."
             }
         }
     }
@@ -307,7 +312,7 @@ private fun PoseGuideCard(face: FaceRecord) {
             Column(Modifier.weight(1f)) {
                 Title("셀카 각도 안내")
                 Spacer(Modifier.height(4.dp))
-                Body("전면 카메라에서 얼굴 각도가 맞으면 녹색, 아니면 붉은색 테두리로 알려줘요. 얼굴 기록을 꺼도 동작해요.")
+                Body("전면 카메라에서 얼굴 각도가 맞으면 녹색, 아니면 붉은색 테두리로 알려줘요. 혼자 찍을 때만 나오고 단체사진에서는 나오지 않아요. 얼굴 기록을 꺼도 동작해요.")
             }
             Switch(checked = face.guideEnabled, onCheckedChange = face::updateGuideEnabled)
         }

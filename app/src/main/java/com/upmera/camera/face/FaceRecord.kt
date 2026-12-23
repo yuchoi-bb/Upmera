@@ -116,8 +116,8 @@ class FaceRecord(context: Context) {
 
     // --- Angle guide ----------------------------------------------------------------
 
-    /** Green/red frame for the head angle on the front camera. Works without face record. */
-    var guideEnabled by mutableStateOf(prefs.getBoolean(KEY_GUIDE, true)); private set
+    /** Green/red frame for the head angle on the front camera. Off unless turned on. Works without face record. */
+    var guideEnabled by mutableStateOf(prefs.getBoolean(KEY_GUIDE, false)); private set
 
     /** Up/down head angle that counts as best. */
     var targetPitch by mutableStateOf(prefs.getFloat(KEY_PITCH, PoseGuide.DEFAULT_PITCH)); private set
@@ -130,10 +130,10 @@ class FaceRecord(context: Context) {
     }
 
     /** Blocking; call off the main thread. */
-    fun previewPose(image: android.graphics.Bitmap, rotation: Int): HeadPose? = engine.pose(image, rotation)
+    fun previewPose(image: android.graphics.Bitmap, rotation: Int): PoseReading = engine.pose(image, rotation)
 
-    /** Head angle in a gallery photo, or null when no face is found. */
-    suspend fun photoPose(uri: Uri): HeadPose? = withContext(Dispatchers.Default) {
+    /** Head angle in a gallery photo, or null when it can't be read. */
+    suspend fun photoPose(uri: Uri): PoseReading? = withContext(Dispatchers.Default) {
         runCatching { engine.pose(uri) }.getOrNull()
     }
 
