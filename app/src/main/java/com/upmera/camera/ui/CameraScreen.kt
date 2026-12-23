@@ -98,6 +98,14 @@ fun CameraScreen(state: AppState) {
             active = state.screen == Screen.CAMERA && !camera.isRecording &&
                 (camera.mode == CaptureMode.PHOTO || camera.mode == CaptureMode.DOCUMENT),
         )
+        // Head angle guide, for selfies only.
+        val pose = rememberPose(
+            previewView,
+            state.face,
+            active = state.face.guideEnabled && state.screen == Screen.CAMERA && !camera.isRecording &&
+                camera.mode == CaptureMode.PHOTO && camera.lensFacing == CameraSelector.LENS_FACING_FRONT,
+            imageRotation = camera::previewUprightRotation,
+        )
         // Focus ring and brightness slider stay for 4 s after the last touch.
         var controlsTick by remember { mutableIntStateOf(0) }
         var controlsVisible by remember { mutableStateOf(false) }
@@ -126,6 +134,8 @@ fun CameraScreen(state: AppState) {
                 )
                 ShutterFlash(camera.shutterTick)
                 GlareOverlay(glare)
+                // The brightness slider uses the same spot while it is shown.
+                if (!controlsVisible) PoseOverlay(pose, showAngles = state.debugMode)
                 FocusRing(camera, controlsVisible)
                 if (controlsVisible) {
                     ExposureSlider(

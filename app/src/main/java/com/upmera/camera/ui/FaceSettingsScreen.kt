@@ -100,6 +100,7 @@ fun FaceSettingsScreen(state: AppState, onBack: () -> Unit) {
                 EnrollCard(face)
                 CheckCard(face)
                 CriteriaCard(face)
+                PoseGuideCard(face)
                 FolderCard(face)
                 GooglePhotosCard(face)
                 Spacer(Modifier.height(24.dp))
@@ -281,6 +282,60 @@ private fun CriteriaCard(face: FaceRecord) {
             }
         }
         Body("셀카는 보통 30~50%예요. 단체 사진에서 작게 나온 내 얼굴은 빼고 싶다면 '보통' 이상으로 두세요.")
+    }
+}
+
+@Composable
+private fun PoseGuideCard(face: FaceRecord) {
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf<String?>(null) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        busy = true
+        scope.launch {
+            val pose = face.photoPose(uri)
+            busy = false
+            result = if (pose == null) "얼굴을 찾지 못했어요. 다른 사진을 골라 주세요." else {
+                face.updateTargetPitch(pose.pitch)
+                "이 사진의 각도를 기준으로 정했어요."
+            }
+        }
+    }
+    FaceCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Title("셀카 각도 안내")
+                Spacer(Modifier.height(4.dp))
+                Body("전면 카메라에서 얼굴 각도가 맞으면 녹색, 아니면 붉은색 테두리로 알려줘요. 얼굴 기록을 꺼도 동작해요.")
+            }
+            Switch(checked = face.guideEnabled, onCheckedChange = face::updateGuideEnabled)
+        }
+        if (face.guideEnabled) {
+            Spacer(Modifier.height(8.dp))
+            val t = face.targetPitch.toInt()
+            Body(
+                "기준: " + when {
+                    t == 0 -> "정면"
+                    t > 0 -> "턱을 ${t}° 든 각도"
+                    else -> "턱을 ${-t}° 내린 각도"
+                },
+                Color.White,
+            )
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text(if (busy) "각도 재는 중…" else "잘 나온 내 사진으로 기준 정하기") }
+            result?.let { Spacer(Modifier.height(6.dp)); Body(it, Color.White) }
+            if (face.targetPitch != 0f) {
+                TextButton(
+                    onClick = { face.updateTargetPitch(0f); result = null },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("정면으로 되돌리기", color = FaceDim) }
+            }
+        }
     }
 }
 

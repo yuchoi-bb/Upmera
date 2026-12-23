@@ -114,6 +114,29 @@ class FaceRecord(context: Context) {
         )
     }
 
+    // --- Angle guide ----------------------------------------------------------------
+
+    /** Green/red frame for the head angle on the front camera. Works without face record. */
+    var guideEnabled by mutableStateOf(prefs.getBoolean(KEY_GUIDE, true)); private set
+
+    /** Up/down head angle that counts as best. */
+    var targetPitch by mutableStateOf(prefs.getFloat(KEY_PITCH, PoseGuide.DEFAULT_PITCH)); private set
+
+    fun updateGuideEnabled(on: Boolean) { guideEnabled = on; prefs.edit().putBoolean(KEY_GUIDE, on).apply() }
+
+    fun updateTargetPitch(degrees: Float) {
+        targetPitch = degrees.coerceIn(-PoseGuide.MAX_TARGET_PITCH, PoseGuide.MAX_TARGET_PITCH)
+        prefs.edit().putFloat(KEY_PITCH, targetPitch).apply()
+    }
+
+    /** Blocking; call off the main thread. */
+    fun previewPose(image: android.graphics.Bitmap, rotation: Int): HeadPose? = engine.pose(image, rotation)
+
+    /** Head angle in a gallery photo, or null when no face is found. */
+    suspend fun photoPose(uri: Uri): HeadPose? = withContext(Dispatchers.Default) {
+        runCatching { engine.pose(uri) }.getOrNull()
+    }
+
     // --- Each new photo -------------------------------------------------------------
 
     /**
@@ -171,6 +194,8 @@ class FaceRecord(context: Context) {
 
     companion object {
         private const val KEY_ENABLED = "enabled"
+        private const val KEY_GUIDE = "pose_guide"
+        private const val KEY_PITCH = "pose_pitch"
         private const val KEY_LEVEL = "level"
         private const val KEY_MIN_SIZE = "min_size"
         private const val KEY_FOLDER = "folder"

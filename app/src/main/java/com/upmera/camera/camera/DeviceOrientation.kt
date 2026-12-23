@@ -69,6 +69,9 @@ class DeviceOrientation(context: Context) : DefaultLifecycleObserver, SensorEven
         return if (lensFacingFront) (ours - cameraX + 360) % 360 else (cameraX - ours + 360) % 360
     }
 
+    /** Clockwise degrees that turn a portrait screen image upright. */
+    fun uprightRotationDegrees(): Int = (360 - degreesOf(rotation)) % 360
+
     private fun degreesOf(surfaceRotation: Int) = when (surfaceRotation) {
         Surface.ROTATION_90 -> 90
         Surface.ROTATION_180 -> 180

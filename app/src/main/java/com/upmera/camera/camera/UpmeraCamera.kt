@@ -124,6 +124,9 @@ class UpmeraCamera(private val context: Context, private val scope: CoroutineSco
     /** One-off message for the user (shown as a snackbar, then cleared). */
     var message by mutableStateOf<String?>(null)
 
+    /** Clockwise degrees that turn the (portrait-locked) preview upright for how the phone is held. */
+    fun previewUprightRotation(): Int = orientation.uprightRotationDegrees()
+
     /** Called with each photo the camera saved (after onSaved). */
     var onPhotoSaved: ((Uri) -> Unit)? = null
 

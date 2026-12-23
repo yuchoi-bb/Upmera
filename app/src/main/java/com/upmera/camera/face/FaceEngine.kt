@@ -82,6 +82,19 @@ class FaceEngine(context: Context) {
         return Analysis(ratio, embed(crop), crop, others)
     }
 
+    /**
+     * Head angle of the biggest face, or null if none is big enough.
+     * [rotation] = clockwise degrees (0/90/180/270) that turn [image] upright.
+     */
+    fun pose(image: Bitmap, rotation: Int = 0): HeadPose? {
+        val faces = Tasks.await(detector.process(InputImage.fromBitmap(image, rotation)))
+        val face = faces.maxByOrNull { it.boundingBox.width() * it.boundingBox.height() } ?: return null
+        if (face.boundingBox.width() < min(image.width, image.height) * MIN_POSE_FACE) return null
+        return HeadPose(face.headEulerAngleX, face.headEulerAngleY, face.headEulerAngleZ)
+    }
+
+    fun pose(uri: Uri): HeadPose? = pose(decode(uri))
+
     /** Face print of an aligned 112×112 face, length 1. */
     private fun embed(face: Bitmap): FloatArray {
         val n = FaceMath.SIZE * FaceMath.SIZE
@@ -124,5 +137,6 @@ class FaceEngine(context: Context) {
         const val EMBEDDING = 128
         const val MAX_SIDE = 1600
         const val OTHER_FACE_SIZE = 0.5f
+        const val MIN_POSE_FACE = 0.12f
     }
 }
