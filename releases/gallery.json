@@ -1,5 +1,5 @@
 {
-  "version": "0.13.1",
+  "version": "0.13.2",
   "apk": "releases/UpmeraGallery.apk",
-  "notes": "비슷한 사진 정리: 하루씩 백그라운드 조사, 많은 날부터 정리"
+  "notes": "조사가 끝나면 알림, 흐린 사진 모아 보기"
 }

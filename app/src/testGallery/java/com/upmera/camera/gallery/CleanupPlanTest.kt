@@ -16,6 +16,19 @@ class CleanupPlanTest {
     }
 
     @Test
+    fun daysFromBeforeTheBlurCheckAreLookedAtOnceMore() {
+        val old = day(5) to DayRecord(day(5), 50, emptyList(), false, blurry = null)
+        assertEquals(listOf(day(5)), CleanupPlan.pending(mapOf(day(5) to 50L), mapOf(old), today))
+    }
+
+    @Test
+    fun message() {
+        assertEquals("비슷한 사진 12장(3.0MB), 흐린 사진 2장을 정리할 수 있어요", CleanupNotice.text(12, 3_000_000, 2))
+        assertEquals("흐린 사진 1장을 정리할 수 있어요", CleanupNotice.text(0, 0, 1))
+        assertEquals("정리할 사진이 없어요", CleanupNotice.text(0, 0, 0))
+    }
+
+    @Test
     fun aDayIsLookedAtOnlyOnce() {
         val ids = mapOf(day(1) to 80L, day(5) to 50L)
         assertEquals(emptyList<LocalDate>(), CleanupPlan.pending(ids, mapOf(record(1, 80), record(5, 50)), today))

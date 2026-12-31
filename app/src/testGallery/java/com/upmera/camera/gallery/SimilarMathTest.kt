@@ -44,6 +44,18 @@ class SimilarMathTest {
         assertTrue(SimilarMath.sharpness(sharp, w, h) > 10 * SimilarMath.sharpness(soft, w, h))
     }
 
+    private fun picture(w: Int, h: Int, v: (Int, Int) -> Int) = IntArray(w * h) { gray(v(it % w, it / w)) }
+
+    /** The limit was measured with a Python version of the same formula; both must agree. */
+    @Test
+    fun focusMatchesTheMeasuredFormula() {
+        val busy = picture(170, 130) { x, y -> (x * x / 9 + y * 7 + x * y / 5) % 200 }
+        assertEquals(1.184212f, SimilarMath.focus(busy, 170, 130)!!, 1e-3f)
+        val soft = picture(170, 130) { x, y -> (128 + 60 * kotlin.math.sin(x / 9.0) * kotlin.math.cos(y / 7.0)).toInt() }
+        assertEquals(0.014087f, SimilarMath.focus(soft, 170, 130)!!, 1e-4f)
+        assertEquals(null, SimilarMath.focus(picture(170, 130) { x, _ -> 100 + x / 60 }, 170, 130)) // plain wall
+    }
+
     @Test
     fun keepsTheSharpOneWithOpenEyes() {
         val j = SimilarMath.judge(listOf(Look(100f, 0.05f), Look(90f, 0.95f), Look(20f, 0.99f)))

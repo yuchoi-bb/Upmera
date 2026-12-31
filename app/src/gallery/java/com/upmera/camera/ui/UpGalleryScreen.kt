@@ -148,7 +148,7 @@ class GalleryActions(
 
 /** 업 갤러리: photos by day, albums, favorites and trash. */
 @Composable
-fun UpGalleryScreen(onClose: () -> Unit, onCamera: () -> Unit) {
+fun UpGalleryScreen(onClose: () -> Unit, onCamera: () -> Unit, openCleanup: Int = 0) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val library = remember { MediaLibrary(context) }
@@ -169,6 +169,7 @@ fun UpGalleryScreen(onClose: () -> Unit, onCamera: () -> Unit) {
     fun changeColumns(n: Int) { columns = n; prefs.columns = n }
     var faceVideo by remember { mutableStateOf<List<GalleryItem>?>(null) }
     var cleaning by remember { mutableStateOf(false) }
+    LaunchedEffect(openCleanup) { if (openCleanup > 0) cleaning = true }
     var menu by remember { mutableStateOf(false) }
     var pickAlbum by remember { mutableStateOf(false) }
     val photosGrid = rememberLazyGridState()
@@ -271,7 +272,7 @@ fun UpGalleryScreen(onClose: () -> Unit, onCamera: () -> Unit) {
                                 val folder = prefs.faceFolder
                                 faceVideo = items.filter { it.folder == folder }
                             })
-                            DropdownMenuItem(text = { Text("비슷한 사진 정리") }, onClick = { menu = false; cleaning = true })
+                            DropdownMenuItem(text = { Text("비슷한·흐린 사진 정리") }, onClick = { menu = false; cleaning = true })
                             DropdownMenuItem(text = { Text("설정·업데이트") }, onClick = { menu = false; settings = true })
                         }
                     }

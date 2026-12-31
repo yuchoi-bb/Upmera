@@ -36,9 +36,12 @@ data class SavedGroup(val uris: List<String>, val best: Int, val notes: List<Str
 
 /**
  * What is known about one day. Photos with an id above [newestId] were added after the
- * day was looked at. [done]: the user decided to keep the rest.
+ * day was looked at. [done]: the user decided to keep the rest. [blurry]: addresses of
+ * photos with nothing sharp, or null when the day was looked at before this was checked.
  */
-data class DayRecord(val day: LocalDate, val newestId: Long, val groups: List<SavedGroup>, val done: Boolean)
+data class DayRecord(
+    val day: LocalDate, val newestId: Long, val groups: List<SavedGroup>, val done: Boolean, val blurry: List<String>? = emptyList(),
+)
 
 /** Similar photos of a day that are still there. */
 data class DayCleanup(val day: LocalDate, val groups: List<SimilarGroup>) {
@@ -54,13 +57,17 @@ object CleanupPlan {
      * photos were added to it later.
      */
     fun pending(newestIds: Map<LocalDate, Long>, records: Map<LocalDate, DayRecord>, today: LocalDate): List<LocalDate> =
-        newestIds.filter { (day, newest) -> day < today && records[day].let { it == null || newest > it.newestId } }
+        newestIds.filter { (day, newest) -> day < today && records[day].let { it == null || newest > it.newestId || it.blurry == null } }
             .keys.sortedDescending()
 
     /** Days worth cleaning up, the ones with the most spare photos first. */
     fun ranked(records: Collection<DayRecord>, present: Map<String, GalleryItem>): List<DayCleanup> =
         records.filter { !it.done }.map { cleanup(it, present) }.filter { it.spare.isNotEmpty() }
             .sortedWith(compareByDescending<DayCleanup> { it.spare.size }.thenByDescending { it.day })
+
+    /** Blurry photos that are still there, newest first. Favorites are blurry on purpose. */
+    fun blurry(records: Collection<DayRecord>, present: Map<String, GalleryItem>): List<GalleryItem> =
+        records.flatMap { it.blurry.orEmpty() }.mapNotNull { present[it] }.filter { !it.favorite }.sortedByDescending { it.takenAt }
 
     /** A day without the photos that are gone. */
     fun cleanup(record: DayRecord, present: Map<String, GalleryItem>) = DayCleanup(
@@ -83,11 +90,13 @@ object CleanupPlan {
 
 /** Remembers for every day what was found, so no day is looked at twice. */
 class CleanupStore private constructor(context: Context) {
-    private val db = object : SQLiteOpenHelper(context, "cleanup.db", null, 1) {
+    private val db = object : SQLiteOpenHelper(context, "cleanup.db", null, 2) {
         override fun onCreate(db: SQLiteDatabase) =
-            db.execSQL("CREATE TABLE days (day TEXT PRIMARY KEY, newest INTEGER NOT NULL, groups TEXT NOT NULL, done INTEGER NOT NULL)")
+            db.execSQL("CREATE TABLE days (day TEXT PRIMARY KEY, newest INTEGER NOT NULL, groups TEXT NOT NULL, done INTEGER NOT NULL, blurry TEXT)")
 
-        override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+        override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+            if (oldVersion < 2) db.execSQL("ALTER TABLE days ADD COLUMN blurry TEXT")
+        }
     }
     private val state = MutableStateFlow(read())
     val records: StateFlow<Map<LocalDate, DayRecord>> = state
@@ -103,6 +112,7 @@ class CleanupStore private constructor(context: Context) {
                     ContentValues().apply {
                         put("day", r.day.toString()); put("newest", r.newestId)
                         put("groups", encode(r.groups)); put("done", if (r.done) 1 else 0)
+                        put("blurry", r.blurry?.let { JSONArray(it).toString() })
                     },
                     SQLiteDatabase.CONFLICT_REPLACE,
                 )
@@ -114,6 +124,11 @@ class CleanupStore private constructor(context: Context) {
         state.update { it + list.associateBy(DayRecord::day) }
     }
 
+    /** The user finds these sharp enough: don't show them as blurry again. */
+    fun keepBlurry(uris: Set<String>) = save(
+        records.value.values.filter { r -> r.blurry.orEmpty().any { it in uris } }.map { it.copy(blurry = it.blurry.orEmpty() - uris) },
+    )
+
     fun markDone(day: LocalDate) { records.value[day]?.let { save(listOf(it.copy(done = true))) } }
 
     @Synchronized
@@ -123,11 +138,11 @@ class CleanupStore private constructor(context: Context) {
     }
 
     private fun read(): Map<LocalDate, DayRecord> =
-        db.readableDatabase.query("days", arrayOf("day", "newest", "groups", "done"), null, null, null, null, null).use { c ->
+        db.readableDatabase.query("days", arrayOf("day", "newest", "groups", "done", "blurry"), null, null, null, null, null).use { c ->
             buildMap {
                 while (c.moveToNext()) {
                     val day = LocalDate.parse(c.getString(0))
-                    put(day, DayRecord(day, c.getLong(1), decode(c.getString(2)), c.getInt(3) == 1))
+                    put(day, DayRecord(day, c.getLong(1), decode(c.getString(2)), c.getInt(3) == 1, c.getString(4)?.let(::strings)))
                 }
             }
         }
@@ -148,6 +163,8 @@ class CleanupStore private constructor(context: Context) {
                 )
             }
         }.toString()
+
+        private fun strings(json: String): List<String> = JSONArray(json).let { a -> (0 until a.length()).map(a::getString) }
 
         internal fun decode(text: String): List<SavedGroup> = JSONArray(text).let { a ->
             (0 until a.length()).map { i ->
@@ -198,11 +215,15 @@ object CleanupScan {
 
     /** Blocking. Looks at one day and remembers the result. */
     fun scan(context: Context, store: CleanupStore, day: LocalDate, items: List<GalleryItem>, keepGoing: () -> Unit): DayRecord {
-        val groups = SimilarPhotos.scanDay(context, items, keepGoing)
-        val record = DayRecord(
-            day, items.maxOfOrNull(CleanupPlan::id) ?: 0,
-            groups.map { g -> SavedGroup(g.items.map { it.uri.toString() }, g.best, g.notes) }, done = false,
-        )
+        val newest = items.maxOfOrNull(CleanupPlan::id) ?: 0
+        val known = store.records.value[day]
+        val blurry = SimilarPhotos.findBlurry(context, items, keepGoing).map { it.uri.toString() }
+        val record = if (known != null && known.blurry == null && newest <= known.newestId) {
+            known.copy(blurry = blurry) // similar photos were already looked for
+        } else {
+            val groups = SimilarPhotos.scanDay(context, items, keepGoing)
+            DayRecord(day, newest, groups.map { g -> SavedGroup(g.items.map { it.uri.toString() }, g.best, g.notes) }, done = false, blurry)
+        }
         store.save(listOf(record))
         return record
     }
@@ -219,6 +240,7 @@ class CleanupWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         val byDay = MediaLibrary(context).load().filter { !it.video }.groupBy { it.day }
         val pending = CleanupPlan.pending(CleanupPlan.newestIds(byDay), store.records.value, LocalDate.now())
         try {
+            var finished = true
             for (day in pending) {
                 ensureActive()
                 CleanupScan.current.value = day
@@ -227,9 +249,11 @@ class CleanupWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                 // The system ends background work after 10 minutes: go on in a new run.
                 if (SystemClock.elapsedRealtime() - started > MAX_RUN_MS) {
                     CleanupScan.enqueue(context, inputData.getBoolean(CHARGING, false), ExistingWorkPolicy.APPEND_OR_REPLACE)
+                    finished = false
                     break
                 }
             }
+            if (finished) CleanupNotice.show(context, store)
             Result.success()
         } catch (e: RecognitionException) {
             CleanupScan.waitingForModule.value = true

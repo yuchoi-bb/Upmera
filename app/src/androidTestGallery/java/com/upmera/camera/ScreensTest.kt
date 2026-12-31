@@ -313,32 +313,64 @@ class ScreensTest {
         waitForText("날짜 골라 조사")
     }
 
-    /** The real background job: goes to a past day by itself, remembers it and ends. */
+    /** The real background job: past days only, finds the blurry photo, remembers, notifies and ends. */
     @Test
     fun backgroundScanRemembersPastDaysAndStops() {
         val store = com.upmera.camera.gallery.CleanupStore.get(rule.activity)
         store.clear()
         val library = MediaLibrary(rule.activity)
-        val day = java.time.LocalDate.now().minusDays(40)
-        val source = file("old.jpg", scene())
-        androidx.exifinterface.media.ExifInterface(File(source.path!!)).apply {
-            setAttribute("DateTimeOriginal", "%04d:%02d:%02d 12:00:00".format(day.year, day.monthValue, day.dayOfMonth))
-            setAttribute("OffsetTimeOriginal", "+00:00")
-            saveAttributes()
+        val notices = rule.activity.getSystemService(android.app.NotificationManager::class.java)
+        notices.cancelAll()
+        // Two photos of different days, so faces need not be compared: one sharp, one shaken.
+        val sharp = Bitmap.createBitmap(1200, 900, Bitmap.Config.ARGB_8888).also { b ->
+            val r = java.util.Random(1)
+            Canvas(b).apply {
+                drawColor(Color.GRAY)
+                repeat(900) { drawRect(r.nextInt(1200).toFloat(), r.nextInt(900).toFloat(), r.nextInt(1200).toFloat(), r.nextInt(900).toFloat(), Paint().apply { color = r.nextInt() or (0xFF shl 24); strokeWidth = 3f; style = Paint.Style.STROKE }) }
+            }
         }
-        assertEquals(0, library.copy(listOf(GalleryItem(source, "image/jpeg", false, "old.jpg")), "Pictures/UpmeraOld/"))
-        val old = library.load().first { it.folder == "Pictures/UpmeraOld/" }
+        val shaken = Bitmap.createScaledBitmap(Bitmap.createScaledBitmap(sharp, 75, 56, true), 1200, 900, true)
+        val days = listOf(40L, 60L).map { java.time.LocalDate.now().minusDays(it) }
+        val sources = listOf(sharp, shaken).mapIndexed { i, b ->
+            val uri = file("day$i.jpg", b)
+            androidx.exifinterface.media.ExifInterface(File(uri.path!!)).apply {
+                setAttribute("DateTimeOriginal", "%04d:%02d:%02d 12:00:00".format(days[i].year, days[i].monthValue, days[i].dayOfMonth))
+                setAttribute("OffsetTimeOriginal", "+00:00")
+                saveAttributes()
+            }
+            GalleryItem(uri, "image/jpeg", false, "day$i.jpg")
+        }
+        assertEquals(0, library.copy(sources, "Pictures/UpmeraOld/"))
+        val mine = library.load().filter { it.folder == "Pictures/UpmeraOld/" }
         try {
-            assertEquals(day, old.day)
+            assertEquals(days, mine.map { it.day })
             com.upmera.camera.gallery.CleanupScan.start(rule.activity, onlyCharging = false)
-            rule.waitUntil(90_000) { day in store.records.value }
+            rule.waitUntil(120_000) { notices.activeNotifications.isNotEmpty() }
+            assertTrue(store.records.value.keys.containsAll(days))
             assertTrue(java.time.LocalDate.now() !in store.records.value)
+            assertEquals(emptyList<String>(), store.records.value[days[0]]!!.blurry)
+            assertEquals(listOf(mine[1].uri.toString()), store.records.value[days[1]]!!.blurry)
+            assertEquals("흐린 사진 1장을 정리할 수 있어요", notices.activeNotifications[0].notification.extras.getString("android.text"))
             rule.waitUntil(30_000) {
                 androidx.work.WorkManager.getInstance(rule.activity).getWorkInfosForUniqueWork("similar-photos").get().all { it.state.isFinished }
             }
+
+            var trashed: List<GalleryItem> = emptyList()
+            rule.setContent { UpmeraTheme { com.upmera.camera.ui.CleanupScreen(library.load(), { trashed = it }, {}) } }
+            waitForText("흔들렸거나")
+            rule.onNodeWithText("흔들렸거나", substring = true).performClick()
+            waitForText("0장 휴지통으로") // nothing is chosen for the user
+            Thread.sleep(2_000)
+            shot("blurry")
+            rule.onNodeWithContentDescription("버릴 사진으로 고르기").performClick()
+            rule.onNodeWithText("1장 휴지통으로").performClick()
+            assertEquals(listOf(mine[1].uri), trashed.map { it.uri })
+            rule.onNodeWithText("괜찮은 사진").performClick()
+            waitForText("흐린 사진이 없어요")
         } finally {
+            notices.cancelAll()
             store.clear()
-            rule.activity.contentResolver.delete(old.uri, null, null)
+            mine.forEach { rule.activity.contentResolver.delete(it.uri, null, null) }
         }
     }
 

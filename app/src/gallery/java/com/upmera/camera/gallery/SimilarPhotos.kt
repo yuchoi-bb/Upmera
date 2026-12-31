@@ -71,6 +71,48 @@ object SimilarMath {
         return if (n == 0) 0f else (squares / n - (sum / n) * (sum / n)).toFloat()
     }
 
+    private const val CELL = 40
+    private const val MIN_EDGE = 30f
+
+    /** Below this [focus], nothing in the photo is sharp. */
+    const val BLURRY = 0.25f
+
+    /**
+     * How sharp the sharpest parts of a photo (about 640 pixels long) are: low only when no
+     * part is in focus, so portraits with a soft background are fine. A shake smears in one
+     * direction, so the worst of four directions counts. null: too plain to tell (sky, wall).
+     */
+    fun focus(pixels: IntArray, w: Int, h: Int): Float? {
+        val y = IntArray(pixels.size) { ColorMath.luma(pixels[it]) }
+        val columns = (w - 2) / CELL
+        val rows = (h - 2) / CELL
+        var worst = Float.MAX_VALUE
+        for (step in intArrayOf(1, w, w + 1, w - 1)) {
+            val ratios = ArrayList<Float>()
+            for (r in 0 until rows) for (c in 0 until columns) {
+                var edge = 0L
+                var detail = 0L
+                for (j in 0 until CELL) for (k in 0 until CELL) {
+                    val i = (1 + r * CELL + j) * w + 1 + c * CELL + k
+                    val a = y[i + step]
+                    val b = y[i - step]
+                    val e = a - b
+                    val d = a + b - 2 * y[i]
+                    edge += e * e
+                    detail += d * d
+                }
+                if (edge >= MIN_EDGE * CELL * CELL) ratios += detail.toFloat() / edge
+            }
+            if (ratios.size < maxOf(6f, rows * columns * 0.08f)) return null
+            ratios.sort()
+            val at = 0.9f * (ratios.size - 1)
+            val low = ratios[at.toInt()]
+            val high = ratios[minOf(at.toInt() + 1, ratios.lastIndex)]
+            worst = minOf(worst, low + (high - low) * (at - at.toInt()))
+        }
+        return worst
+    }
+
     data class Look(val sharpness: Float, val eyesOpen: Float?)
 
     data class Judged(val best: Int, val notes: List<String?>)
@@ -134,6 +176,17 @@ object SimilarPhotos {
             SimilarGroup(g.map { photos[it] }, best, judged.notes)
         }
     }
+
+    /** Blocking. Photos of a day in which nothing is sharp. */
+    fun findBlurry(context: Context, items: List<GalleryItem>, keepGoing: () -> Unit = {}): List<GalleryItem> =
+        items.filter { counts(it) && (it.width == 0 || maxOf(it.width, it.height) >= MIN_SIDE) }.filter { item ->
+            keepGoing()
+            val photo = runCatching { PhotoFiles.load(context, item.uri, maxSide = 640) }.getOrNull() ?: return@filter false
+            (SimilarMath.focus(pixels(photo), photo.width, photo.height) ?: 1f) < SimilarMath.BLURRY
+        }
+
+    /** Smaller pictures (previews, stickers) are often soft without being failed photos. */
+    private const val MIN_SIDE = 1000
 
     private fun openEyes(photo: Bitmap): Float? {
         val faces = try {
