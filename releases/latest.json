@@ -1,5 +1,5 @@
 {
-  "version": "0.9.0",
+  "version": "0.10.0",
   "apk": "releases/Upmera.apk",
-  "notes": "가로 사진: 폰을 세로로 든 채 가로로 넓게 찍기"
+  "notes": "업 갤러리, 칠한 부분을 Gemini로 지우고 배경 채우기"
 }

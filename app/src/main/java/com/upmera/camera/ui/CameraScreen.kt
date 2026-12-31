@@ -200,7 +200,7 @@ fun CameraScreen(state: AppState) {
 
         PhotoOptions(state)
         ModeSelector(camera)
-        BottomControls(camera, onShutter = state::shutter)
+        BottomControls(camera, onShutter = state::shutter, onGallery = { state.screen = Screen.GALLERY })
     }
 }
 
@@ -438,21 +438,20 @@ private fun ModeSelector(camera: UpmeraCamera) {
 }
 
 @Composable
-private fun BottomControls(camera: UpmeraCamera, onShutter: () -> Unit) {
-    val context = LocalContext.current
+private fun BottomControls(camera: UpmeraCamera, onShutter: () -> Unit, onGallery: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().padding(start = 32.dp, end = 32.dp, bottom = 24.dp, top = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        // Last photo / video, opens the gallery viewer.
+        // Last photo / video, opens 업 갤러리.
         Box(
             Modifier
                 .size(52.dp)
                 .clip(CircleShape)
                 .background(Color(0xFF2A2A2A))
                 .border(BorderStroke(2.dp, Color.White), CircleShape)
-                .clickable { openGallery(context, camera) },
+                .clickable(enabled = !camera.isRecording, onClickLabel = "업 갤러리 열기", onClick = onGallery),
         ) {
             camera.thumbnail?.let {
                 Image(
@@ -510,7 +509,7 @@ private fun ShutterButton(camera: UpmeraCamera, onClick: () -> Unit) {
  * Opens the last photo/video in the gallery app, or the gallery itself if
  * nothing has been taken yet.
  */
-private fun openGallery(context: Context, camera: UpmeraCamera) {
+internal fun openGallery(context: Context, camera: UpmeraCamera) {
     val media = camera.lastMedia
     val attempts = buildList {
         if (media != null) {

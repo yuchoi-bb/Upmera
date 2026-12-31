@@ -109,6 +109,15 @@ fun UpmeraApp(state: AppState) {
                     BackHandler { state.screen = Screen.CAMERA }
                     RemoteSettingsScreen(state, onBack = { state.screen = Screen.CAMERA })
                 }
+                if (state.screen == Screen.GALLERY) {
+                    UpGalleryScreen(
+                        onClose = {
+                            state.screen = Screen.CAMERA
+                            state.camera.refreshLatestMedia()
+                        },
+                        onOpenSystemGallery = { openGallery(context, state.camera) },
+                    )
+                }
                 if (state.screen == Screen.FACE_SETTINGS) {
                     BackHandler { state.screen = Screen.CAMERA }
                     FaceSettingsScreen(state, onBack = { state.screen = Screen.CAMERA })

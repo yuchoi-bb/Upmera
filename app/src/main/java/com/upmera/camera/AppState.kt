@@ -23,7 +23,7 @@ import com.upmera.camera.face.FaceRecord
 import com.upmera.camera.face.FaceVerdict
 import kotlinx.coroutines.launch
 
-enum class Screen { CAMERA, REMOTE_SETTINGS, FACE_SETTINGS }
+enum class Screen { CAMERA, REMOTE_SETTINGS, FACE_SETTINGS, GALLERY }
 
 /** A received button signal and what it did, shown briefly on screen. */
 data class RemoteEvent(
@@ -202,7 +202,7 @@ class AppState(activity: ComponentActivity) : RemoteInputManager.Listener {
         lastEvent = RemoteEvent(trigger, action, currentDevice)
         return when {
             action == CameraAction.NONE -> "${trigger.label}: 매칭 없음"
-            screen != Screen.CAMERA -> "${trigger.label}: ${action.label} (설정 화면이라 실행 안 함)"
+            screen != Screen.CAMERA -> "${trigger.label}: ${action.label} (카메라 화면이 아니라 실행 안 함)"
             // In scan modes a photo/video button does that mode's job instead.
             camera.mode == CaptureMode.DOCUMENT && action != CameraAction.SWITCH_CAMERA -> {
                 launchDocumentScan?.invoke()

@@ -82,7 +82,8 @@ object WideCrop {
         }
     }
 
-    private val KEEP = listOf(
+    /** EXIF tags carried over when a photo is written anew. */
+    internal val KEEP = listOf(
         ExifInterface.TAG_ORIENTATION,
         ExifInterface.TAG_DATETIME,
         ExifInterface.TAG_DATETIME_ORIGINAL,
