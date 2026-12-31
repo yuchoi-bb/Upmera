@@ -19,6 +19,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.semantics.getOrNull
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.upmera.camera.edit.PhotoEnhancer
 import com.upmera.camera.edit.CropRect
@@ -365,7 +366,13 @@ class ScreensTest {
             rule.onNodeWithContentDescription("버릴 사진으로 고르기").performClick()
             rule.onNodeWithText("1장 휴지통으로").performClick()
             assertEquals(listOf(mine[1].uri), trashed.map { it.uri })
-            rule.onNodeWithText("괜찮은 사진").performClick()
+            val big = androidx.compose.ui.test.SemanticsMatcher("opens big") {
+                it.config.getOrNull(androidx.compose.ui.semantics.SemanticsActions.OnClick)?.label == "크게 보기"
+            }
+            rule.onNode(big).performClick()
+            waitForText("1 / 1 · 흐림")
+            val fine = rule.onAllNodes(hasText("괜찮은 사진"))
+            fine[fine.fetchSemanticsNodes().size - 1].performClick()
             waitForText("흐린 사진이 없어요")
         } finally {
             notices.cancelAll()
@@ -405,6 +412,24 @@ class ScreensTest {
             waitForText("추천")
             Thread.sleep(2_000)
             shot("cleanup_day")
+            rule.onNodeWithText("흐림").assertExists()
+            // Big view: opens on the tapped photo, swipes within the group, decides, closes.
+            val big = rule.onAllNodes(androidx.compose.ui.test.SemanticsMatcher("opens big") {
+                it.config.getOrNull(androidx.compose.ui.semantics.SemanticsActions.OnClick)?.label == "크게 보기"
+            })
+            assertEquals(3, big.fetchSemanticsNodes().size)
+            big[0].performClick()
+            waitForText("1 / 3")
+            rule.onNodeWithText("✓ 버리기").assertExists()
+            rule.onRoot().performTouchInput { swipeLeft(startX = right * 0.9f, endX = right * 0.1f) }
+            waitForText("2 / 3 · 추천")
+            Thread.sleep(2_000)
+            shot("cleanup_big")
+            rule.onNodeWithText("버리기").performClick()
+            rule.onNodeWithText("✓ 버리기").assertExists()
+            rule.onNodeWithText("남기기").performClick()
+            val back = rule.onAllNodes(androidx.compose.ui.test.hasContentDescription("뒤로"))
+            back[back.fetchSemanticsNodes().size - 1].performClick()
             rule.onNodeWithText("2장 휴지통으로", substring = true).performClick()
             assertEquals(2, trashed.size)
             rule.onNodeWithText("모두 남기기").performClick()

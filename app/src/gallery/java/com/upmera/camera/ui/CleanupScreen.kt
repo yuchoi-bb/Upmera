@@ -5,7 +5,6 @@ import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -14,6 +13,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -25,6 +25,8 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -42,23 +44,23 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.upmera.camera.edit.PhotoFiles
 import com.upmera.camera.gallery.CleanupNotice
 import com.upmera.camera.gallery.CleanupPlan
 import com.upmera.camera.gallery.CleanupScan
@@ -249,9 +251,14 @@ private fun CleanupContent(store: CleanupStore, items: List<GalleryItem>, onTras
 private fun DayScreen(day: DayCleanup, onTrash: (List<GalleryItem>) -> Unit, onKeepAll: () -> Unit, onClose: () -> Unit) {
     var keep by remember(day.day) { mutableStateOf<Set<Uri>>(emptySet()) }
     var drop by remember(day.day) { mutableStateOf<Set<Uri>>(emptySet()) }
+    /** The photo shown big, together with the others of its group. */
+    var viewing by remember(day.day) { mutableStateOf<Uri?>(null) }
     val suggested = remember(day) { day.spare.map { it.uri }.toSet() }
     val chosen = day.groups.flatMap { it.items }.filter { (it.uri in suggested && it.uri !in keep) || it.uri in drop }
     val ticked = chosen.map { it.uri }.toSet()
+    fun tick(item: GalleryItem, on: Boolean) {
+        if (on) { drop = drop + item.uri; keep = keep - item.uri } else { keep = keep + item.uri; drop = drop - item.uri }
+    }
 
     ExtraScreen(GalleryText.day(day.day), onClose) {
         if (day.groups.isEmpty()) {
@@ -259,7 +266,7 @@ private fun DayScreen(day: DayCleanup, onTrash: (List<GalleryItem>) -> Unit, onK
             return@ExtraScreen
         }
         Text(
-            "노란 테두리가 남기기를 추천하는 사진이에요. 체크한 사진만 휴지통으로 가요. 사진을 눌러 바꿀 수 있어요.",
+            "노란 테두리가 남기기를 추천하는 사진이에요. 사진을 누르면 크게 보고, 동그라미를 누르면 버릴지 바꿔요. 빨간 체크만 휴지통으로 가요.",
             color = Faint, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
         )
         LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
@@ -275,17 +282,16 @@ private fun DayScreen(day: DayCleanup, onTrash: (List<GalleryItem>) -> Unit, onK
                             Box(
                                 Modifier.size(132.dp)
                                     .then(if (i == g.best) Modifier.border(3.dp, Accent, RoundedCornerShape(4.dp)).padding(3.dp) else Modifier)
-                                    .clickable {
-                                        if (checked) { keep = keep + item.uri; drop = drop - item.uri } else { drop = drop + item.uri; keep = keep - item.uri }
-                                    },
+                                    .clickable(onClickLabel = "크게 보기") { viewing = item.uri },
                             ) {
                                 ThumbnailImage(item, Modifier.fillMaxSize())
                                 if (checked) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)))
-                                Icon(
-                                    Icons.Filled.CheckCircle, contentDescription = if (checked) "버릴 사진" else "남길 사진",
-                                    tint = if (checked) Color(0xFFFF5252) else Color.White.copy(alpha = 0.5f),
-                                    modifier = Modifier.align(Alignment.TopEnd).padding(4.dp),
-                                )
+                                IconButton(onClick = { tick(item, !checked) }, modifier = Modifier.align(Alignment.TopEnd)) {
+                                    Icon(
+                                        Icons.Filled.CheckCircle, contentDescription = if (checked) "버릴 사진" else "남길 사진",
+                                        tint = if (checked) Color(0xFFFF5252) else Color.White.copy(alpha = 0.6f),
+                                    )
+                                }
                             }
                             Text(if (i == g.best) "추천" else g.notes[i] ?: "", color = if (i == g.best) Accent else Faint, fontSize = 12.sp)
                         }
@@ -298,6 +304,71 @@ private fun DayScreen(day: DayCleanup, onTrash: (List<GalleryItem>) -> Unit, onK
             Button(onClick = { onTrash(chosen) }, enabled = chosen.isNotEmpty(), modifier = Modifier.weight(1f)) {
                 Text("${chosen.size}장 휴지통으로 (${GalleryText.size(chosen.sumOf { it.bytes })})")
             }
+        }
+    }
+
+    viewing?.let { uri ->
+        val group = day.groups.firstOrNull { g -> g.items.any { it.uri == uri } }
+        if (group == null) { viewing = null; return@let }
+        BigView(
+            group.items, uri,
+            remark = { shown -> group.items.indexOf(shown).let { if (it == group.best) "추천" else group.notes.getOrNull(it) } },
+            onClose = { viewing = null },
+        ) { shown ->
+            val on = shown.uri in ticked
+            Choice("남기기", !on, Modifier.weight(1f)) { tick(shown, false) }
+            Choice("버리기", on, Modifier.weight(1f)) { tick(shown, true) }
+        }
+    }
+}
+
+/** One of two answers; the current one is filled. */
+@Composable
+private fun Choice(label: String, chosen: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    if (chosen) Button(onClick, modifier) { Text("✓ $label") } else OutlinedButton(onClick, modifier) { Text(label) }
+}
+
+/**
+ * Photos of a cleanup list full screen: swipe between them, zoom with two fingers or a
+ * double tap. [remark] stands next to the position; [buttons] decide about the shown photo.
+ */
+@Composable
+private fun BigView(
+    items: List<GalleryItem>,
+    start: Uri,
+    remark: (GalleryItem) -> String?,
+    onClose: () -> Unit,
+    buttons: @Composable RowScope.(GalleryItem) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val latest by rememberUpdatedState(items)
+    val pager = rememberPagerState(items.indexOfFirst { it.uri == start }.coerceAtLeast(0)) { latest.size }
+    var zoomed by remember { mutableStateOf(false) }
+    LaunchedEffect(pager.settledPage) { zoomed = false }
+    LaunchedEffect(items.isEmpty()) { if (items.isEmpty()) onClose() }
+    val page = pager.currentPage.coerceAtMost(items.lastIndex)
+    val item = items.getOrNull(page) ?: return
+    BackHandler(onBack = onClose)
+    Surface(Modifier.fillMaxSize(), color = Color.Black) {
+        Column(Modifier.fillMaxSize().systemBarsPadding()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                BackButton(onClose)
+                Column(Modifier.weight(1f)) {
+                    Text("${page + 1} / ${items.size}" + (remark(item)?.let { " · $it" } ?: ""), color = Color.White, fontWeight = FontWeight.SemiBold)
+                    Text(GalleryText.time(item.takenAt), color = Faint, fontSize = 12.sp)
+                }
+            }
+            HorizontalPager(
+                pager, Modifier.weight(1f).fillMaxWidth().clipToBounds(),
+                key = { latest.getOrNull(it)?.uri?.toString() ?: it },
+                beyondViewportPageCount = 1, pageSpacing = 12.dp, userScrollEnabled = !zoomed,
+            ) { i ->
+                latest.getOrNull(i)?.let { shown ->
+                    ViewerPage(shown, active = i == pager.currentPage, onZoomed = { if (i == pager.currentPage) zoomed = it }, onTap = {}, onPlay = {})
+                }
+            }
+            if (items.size > 1) Filmstrip(items, page) { scope.launch { pager.scrollToPage(it) } }
+            Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { buttons(item) }
         }
     }
 }
@@ -316,7 +387,7 @@ private fun BlurryScreen(items: List<GalleryItem>, onTrash: (List<GalleryItem>) 
             return@ExtraScreen
         }
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("사진을 누르면 크게 보여요. 버릴 사진만 동그라미를 눌러 고르세요.", color = Faint, fontSize = 13.sp, modifier = Modifier.weight(1f))
+            Text("사진을 누르면 크게 보고, 동그라미를 누르면 버릴 사진으로 골라요.", color = Faint, fontSize = 13.sp, modifier = Modifier.weight(1f))
             TextButton(onClick = { ticked = if (chosen.size == items.size) emptySet() else items.map { it.uri }.toSet() }) {
                 Text(if (chosen.size == items.size) "모두 해제" else "모두 고르기")
             }
@@ -327,7 +398,7 @@ private fun BlurryScreen(items: List<GalleryItem>, onTrash: (List<GalleryItem>) 
         ) {
             items(items, key = { it.uri.toString() }) { item ->
                 val on = item.uri in ticked
-                Box(Modifier.aspectRatio(1f).clickable { viewing = item }) {
+                Box(Modifier.aspectRatio(1f).clickable(onClickLabel = "크게 보기") { viewing = item }) {
                     ThumbnailImage(item, Modifier.fillMaxSize())
                     if (on) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)))
                     IconButton(onClick = { flip(item) }, modifier = Modifier.align(Alignment.TopEnd)) {
@@ -345,27 +416,12 @@ private fun BlurryScreen(items: List<GalleryItem>, onTrash: (List<GalleryItem>) 
         }
     }
 
-    viewing?.let { item ->
-        val context = LocalContext.current
-        val photo by produceState<android.graphics.Bitmap?>(null, item.uri) {
-            value = withContext(Dispatchers.IO) { runCatching { PhotoFiles.load(context, item.uri, maxSide = 2048) }.getOrNull() }
-        }
-        BackHandler { viewing = null }
-        Surface(Modifier.fillMaxSize(), color = Color.Black) {
-            Column(Modifier.fillMaxSize().systemBarsPadding()) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    BackButton { viewing = null }
-                    Text(GalleryText.time(item.takenAt), color = Color.White, fontSize = 14.sp)
-                }
-                Box(Modifier.weight(1f).fillMaxWidth()) {
-                    photo?.let { Image(it.asImageBitmap(), null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize()) }
-                        ?: ThumbnailImage(item, Modifier.fillMaxSize(), ContentScale.Fit)
-                }
-                Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { onKeep(setOf(item.uri.toString())); ticked = ticked - item.uri; viewing = null }, modifier = Modifier.weight(1f)) { Text("괜찮은 사진") }
-                    Button(onClick = { ticked = ticked + item.uri; viewing = null }, modifier = Modifier.weight(1f)) { Text("버릴 사진으로") }
-                }
-            }
+    viewing?.let { first ->
+        BigView(items, first.uri, remark = { "흐림" }, onClose = { viewing = null }) { shown ->
+            val on = shown.uri in ticked
+            // Leaves the list, so the next photo comes up.
+            OutlinedButton(onClick = { ticked = ticked - shown.uri; onKeep(setOf(shown.uri.toString())) }, modifier = Modifier.weight(1f)) { Text("괜찮은 사진") }
+            Choice("버리기", on, Modifier.weight(1f)) { flip(shown) }
         }
     }
 }

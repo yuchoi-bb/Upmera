@@ -287,7 +287,7 @@ private fun ViewerTopBar(item: GalleryItem, inTrash: Boolean, onClose: () -> Uni
 
 /** Neighbouring photos in a row, the current one in the middle. */
 @Composable
-private fun Filmstrip(items: List<GalleryItem>, current: Int, onPick: (Int) -> Unit) {
+internal fun Filmstrip(items: List<GalleryItem>, current: Int, onPick: (Int) -> Unit) {
     BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
         val state = rememberLazyListState(initialFirstVisibleItemIndex = current)
         LaunchedEffect(current) { state.animateScrollToItem(current) }
@@ -311,7 +311,7 @@ private fun Filmstrip(items: List<GalleryItem>, current: Int, onPick: (Int) -> U
 
 /** A photo that can be zoomed with two fingers or a double tap, or a video's first picture. */
 @Composable
-private fun ViewerPage(item: GalleryItem, active: Boolean, onZoomed: (Boolean) -> Unit, onTap: () -> Unit, onPlay: () -> Unit) {
+internal fun ViewerPage(item: GalleryItem, active: Boolean, onZoomed: (Boolean) -> Unit, onTap: () -> Unit, onPlay: () -> Unit) {
     val context = LocalContext.current
     val photo by produceState<Result<Bitmap>?>(null, item.uri) {
         if (!item.video) value = withContext(Dispatchers.IO) { runCatching { PhotoFiles.load(context, item.uri, maxSide = 2560) } }

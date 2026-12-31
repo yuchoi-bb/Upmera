@@ -1,5 +1,5 @@
 {
-  "version": "0.13.2",
+  "version": "0.13.3",
   "apk": "releases/UpmeraGallery.apk",
-  "notes": "조사가 끝나면 알림, 흐린 사진 모아 보기"
+  "notes": "비슷한 사진 정리에서 크게 보기: 좌우로 밀어 비교, 확대"
 }
