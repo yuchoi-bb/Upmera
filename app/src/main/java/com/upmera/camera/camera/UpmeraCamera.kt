@@ -42,6 +42,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -135,7 +137,29 @@ class UpmeraCamera(private val context: Context, private val scope: CoroutineSco
 
     /** Aspect ratio the preview is currently using. */
     val previewAspect: AspectSetting
-        get() = if (mode == CaptureMode.VIDEO) AspectSetting.RATIO_16_9 else aspect
+        get() = when {
+            mode == CaptureMode.VIDEO -> AspectSetting.RATIO_16_9
+            // Wide photos are cut from the full 4:3 picture, which sees the most sideways.
+            wideActive -> AspectSetting.RATIO_4_3
+            else -> aspect
+        }
+
+    /** Landscape photos with the phone held upright. */
+    var wide by mutableStateOf(false); private set
+    val wideActive: Boolean get() = wide && mode == CaptureMode.PHOTO
+    private val cropMutex = Mutex()
+
+    fun updateWide(on: Boolean) {
+        if (wide == on) return
+        wide = on
+        if (bound) applyResolution()
+    }
+
+    /** Widest useful view for wide photos (needs the ultra-wide lens), 1x otherwise. */
+    fun applyWideZoom() {
+        val zoom = controller.zoomState.value ?: return
+        controller.setZoomRatio(if (wideActive) maxOf(WideCrop.ZOOM, zoom.minZoomRatio).coerceAtMost(1f) else 1f)
+    }
 
     fun bind(owner: LifecycleOwner) {
         if (bound) return
@@ -370,6 +394,17 @@ class UpmeraCamera(private val context: Context, private val scope: CoroutineSco
         }.onFailure { android.util.Log.w("UpmeraCamera", "EXIF rotate failed", it) }
     }
 
+    private suspend fun cropWide(uri: Uri, ratio: Float) {
+        val error = withContext(Dispatchers.IO) {
+            runCatching {
+                WideCrop.crop(context, uri, ratio)
+                rescan(uri)
+            }.exceptionOrNull()
+        } ?: return
+        android.util.Log.w("UpmeraCamera", "wide crop failed", error)
+        message = "가로로 자르지 못해서 원본 그대로 저장했어요"
+    }
+
     private fun cancelCountdown() {
         countdownJob?.cancel()
         countdownJob = null
@@ -385,16 +420,19 @@ class UpmeraCamera(private val context: Context, private val scope: CoroutineSco
         shutterTick++
         // Decided at the shutter moment: how the phone was held then.
         val extraRotation = orientation.extraRotationDegrees(lensFacing == CameraSelector.LENS_FACING_FRONT)
+        val wideRatio = if (wideActive) aspect.ratio else null
         controller.takePicture(options, mainExecutor, object : ImageCapture.OnImageSavedCallback {
             override fun onImageSaved(output: ImageCapture.OutputFileResults) {
                 val uri = output.savedUri ?: return
-                if (extraRotation == 0) {
+                if (extraRotation == 0 && wideRatio == null) {
                     onSaved(SavedMedia(uri, "image/jpeg"))
                     onPhotoSaved?.invoke(uri)
                     return
                 }
                 scope.launch {
-                    withContext(Dispatchers.IO) { rotateExif(uri, extraRotation) }
+                    if (extraRotation != 0) withContext(Dispatchers.IO) { rotateExif(uri, extraRotation) }
+                    // After the rotation is right; one at a time, as bursts would pile up in memory.
+                    if (wideRatio != null) cropMutex.withLock { cropWide(uri, wideRatio) }
                     onSaved(SavedMedia(uri, "image/jpeg"))
                     onPhotoSaved?.invoke(uri)
                 }

@@ -134,6 +134,8 @@ fun CameraScreen(state: AppState) {
                 )
                 ShutterFlash(camera.shutterTick)
                 GlareOverlay(glare)
+                WideZoomEffect(camera)
+                WideMask(camera)
                 // The brightness slider uses the same spot while it is shown.
                 if (!controlsVisible) PoseOverlay(pose, showAngles = state.debugMode)
                 FocusRing(camera, controlsVisible)
@@ -196,7 +198,7 @@ fun CameraScreen(state: AppState) {
             }
         }
 
-        BurstToggle(state)
+        PhotoOptions(state)
         ModeSelector(camera)
         BottomControls(camera, onShutter = state::shutter)
     }
@@ -233,7 +235,7 @@ private fun TopBar(state: AppState) {
             )
         }
         TextButtonChip(
-            text = camera.previewAspect.label,
+            text = (if (camera.mode == CaptureMode.PHOTO) camera.aspect else camera.previewAspect).label,
             enabled = camera.mode == CaptureMode.PHOTO && !camera.isRecording,
             onClick = camera::toggleAspect,
         )
@@ -548,11 +550,11 @@ private fun BurstIndicator(shot: Int, total: Int) {
 }
 
 /**
- * "연속 촬영" checkbox above the mode selector (photo mode only). Count and
- * interval are set in the earphone settings.
+ * "가로 사진" and "연속 촬영" checkboxes above the mode selector (photo mode only).
+ * Burst count and interval are set in the earphone settings.
  */
 @Composable
-private fun BurstToggle(state: AppState) {
+private fun PhotoOptions(state: AppState) {
     val camera = state.camera
     if (camera.mode != CaptureMode.PHOTO) return
     val enabled = !camera.isRecording && camera.burstProgress == null
@@ -560,43 +562,48 @@ private fun BurstToggle(state: AppState) {
         Modifier
             .fillMaxWidth()
             .padding(top = 6.dp),
-        horizontalArrangement = Arrangement.Center,
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
     ) {
-        Row(
-            Modifier
-                .clip(RoundedCornerShape(50))
-                .background(if (state.burstEnabled) Accent.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.08f))
-                .toggleable(
-                    value = state.burstEnabled,
-                    enabled = enabled,
-                    role = Role.Checkbox,
-                    onValueChange = state::updateBurstEnabled,
-                )
-                .padding(start = 4.dp, end = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Checkbox(
-                checked = state.burstEnabled,
-                onCheckedChange = null,
-                enabled = enabled,
-                colors = CheckboxDefaults.colors(
-                    checkedColor = Accent,
-                    checkmarkColor = Color.Black,
-                    uncheckedColor = Color.White.copy(alpha = 0.7f),
-                ),
-                modifier = Modifier.size(36.dp),
-            )
-            Text(
-                if (state.burstEnabled) {
-                    "연속 촬영 ${state.burstCount}장 · ${formatDelay(state.burstIntervalMs)} 간격"
-                } else {
-                    "연속 촬영"
-                },
-                color = if (state.burstEnabled) Accent else Color.White.copy(alpha = 0.85f),
-                fontSize = 13.sp,
-                fontWeight = if (state.burstEnabled) FontWeight.SemiBold else FontWeight.Normal,
-            )
-        }
+        OptionChip("가로 사진", camera.wide, enabled, state::updateWide)
+        OptionChip(
+            if (state.burstEnabled) {
+                "연속 ${state.burstCount}장 · ${formatDelay(state.burstIntervalMs)} 간격"
+            } else {
+                "연속 촬영"
+            },
+            state.burstEnabled, enabled, state::updateBurstEnabled,
+        )
+    }
+}
+
+@Composable
+private fun OptionChip(label: String, checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier
+            .clip(RoundedCornerShape(50))
+            .background(if (checked) Accent.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.08f))
+            .toggleable(value = checked, enabled = enabled, role = Role.Checkbox, onValueChange = onChange)
+            .padding(start = 4.dp, end = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Checkbox(
+            checked = checked,
+            onCheckedChange = null,
+            enabled = enabled,
+            colors = CheckboxDefaults.colors(
+                checkedColor = Accent,
+                checkmarkColor = Color.Black,
+                uncheckedColor = Color.White.copy(alpha = 0.7f),
+            ),
+            modifier = Modifier.size(36.dp),
+        )
+        Text(
+            label,
+            color = if (checked) Accent else Color.White.copy(alpha = 0.85f),
+            fontSize = 13.sp,
+            maxLines = 1,
+            fontWeight = if (checked) FontWeight.SemiBold else FontWeight.Normal,
+        )
     }
 }
 

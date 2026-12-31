@@ -49,6 +49,7 @@ class AppState(activity: ComponentActivity) : RemoteInputManager.Listener {
     val face = FaceRecord(activity)
 
     init {
+        camera.updateWide(prefs.getBoolean(KEY_WIDE, false))
         camera.extraMediaDirs = { listOf(face.relativePath) }
         camera.onPhotoSaved = { uri ->
             activity.lifecycleScope.launch {
@@ -118,6 +119,12 @@ class AppState(activity: ComponentActivity) : RemoteInputManager.Listener {
     fun updateBurstEnabled(enabled: Boolean) {
         burstEnabled = enabled
         prefs.edit().putBoolean(KEY_BURST_ENABLED, enabled).apply()
+    }
+
+    /** Landscape photos while the phone is held upright; checkbox on the camera screen. */
+    fun updateWide(on: Boolean) {
+        camera.updateWide(on)
+        prefs.edit().putBoolean(KEY_WIDE, on).apply()
     }
 
     /** Opens the document scanner; set by the camera screen while it is shown. */
@@ -222,6 +229,7 @@ class AppState(activity: ComponentActivity) : RemoteInputManager.Listener {
         const val DEBUG_LOG_SIZE = 12
         const val KEY_REMOTE_DELAY = "remote_delay_ms"
         const val MAX_REMOTE_DELAY_MS = 60_000L
+        const val KEY_WIDE = "wide_photo"
         const val KEY_BURST_ENABLED = "burst_enabled"
         const val KEY_BURST_COUNT = "burst_count"
         const val DEFAULT_BURST_COUNT = 10
