@@ -44,6 +44,11 @@ internal class GalleryPrefs(context: Context) {
         get() = prefs.getInt("columns", 4).coerceIn(COLUMNS)
         set(v) = prefs.edit().putInt("columns", v).apply()
 
+    /** Where the camera app puts face photos; it tells when it opens the gallery. */
+    var faceFolder: String
+        get() = prefs.getString("face_folder", null) ?: "Pictures/Upmera 얼굴/"
+        set(v) = prefs.edit().putString("face_folder", v).apply()
+
     companion object {
         val COLUMNS = 3..6
     }
@@ -96,10 +101,6 @@ internal fun GallerySettingsScreen(columns: Int, onColumns: (Int) -> Unit, onClo
                 ) {
                     OutlinedButton(onClick = { askKey = true }) { Text(if (key == null) "키 넣기" else "바꾸기·지우기") }
                 }
-                Text(
-                    "업 갤러리와 카메라는 한 앱이라서, 업데이트하면 둘 다 새 버전이 돼요.",
-                    color = Faint, fontSize = 12.sp, modifier = Modifier.padding(4.dp),
-                )
                 Spacer(Modifier.height(16.dp))
             }
         }

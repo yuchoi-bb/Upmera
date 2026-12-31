@@ -20,7 +20,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -38,22 +37,6 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.upmera.camera.AppState
 import com.upmera.camera.Screen
-
-val Accent = Color(0xFFFFC83D)
-
-@Composable
-fun UpmeraTheme(content: @Composable () -> Unit) {
-    MaterialTheme(
-        colorScheme = darkColorScheme(
-            primary = Accent,
-            onPrimary = Color.Black,
-            secondary = Accent,
-            background = Color.Black,
-            surface = Color(0xFF15171C),
-        ),
-        content = content,
-    )
-}
 
 @Composable
 fun UpmeraApp(state: AppState) {
@@ -114,18 +97,6 @@ fun UpmeraApp(state: AppState) {
                 if (state.screen == Screen.REMOTE_SETTINGS) {
                     BackHandler { state.screen = Screen.CAMERA }
                     RemoteSettingsScreen(state, onBack = { state.screen = Screen.CAMERA })
-                }
-                if (state.screen == Screen.GALLERY) {
-                    UpGalleryScreen(
-                        onClose = {
-                            state.screen = Screen.CAMERA
-                            state.camera.refreshLatestMedia()
-                        },
-                        onCamera = {
-                            state.screen = Screen.CAMERA
-                            state.camera.refreshLatestMedia()
-                        },
-                    )
                 }
                 if (state.screen == Screen.FACE_SETTINGS) {
                     BackHandler { state.screen = Screen.CAMERA }

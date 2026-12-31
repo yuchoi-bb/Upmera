@@ -26,7 +26,7 @@
 **가로 사진** (카메라 화면의 체크박스)
 - 폰을 세로로 든 채 가로 사진(4:3 또는 16:9)을 찍음. 초광각 렌즈가 있으면 0.75배로 맞춰 가로로 들고 1배로 찍은 것과 같은 폭이 나옴. 사진 전용
 
-**업 갤러리** (홈 화면의 별도 아이콘, 또는 카메라 화면 왼쪽 아래 썸네일)
+**업 갤러리** (별도 앱. 카메라 화면 왼쪽 아래 썸네일로도 열림)
 - 날짜별 사진·동영상, 앨범, 즐겨찾기, 휴지통, 검색(날짜·앨범·파일 이름), 여러 장 선택(공유·즐겨찾기·앨범 이동/복사·삭제)
 - 사진 보기: 좌우로 넘기기, 아래 띠에 이전·이후 사진 표시, 확대, 동영상 재생, 슬라이드쇼, 상세 정보, 이름 변경, 배경화면 설정
 - 편집: 화질 개선, 선명하게, 지우기, 자동 보정, 자르기·회전·기울이기, 밝기·색, 필터. 결과는 새 파일로 저장
@@ -68,13 +68,16 @@
 
 휴대폰에서 아래 링크를 열면 최신 버전 APK가 내려받아집니다.
 
-**https://github.com/yuchoi-bb/Upmera/raw/HEAD/releases/Upmera.apk**
+- 카메라 (Upmera): **https://github.com/yuchoi-bb/Upmera/raw/HEAD/releases/Upmera.apk**
+- 업 갤러리: **https://github.com/yuchoi-bb/Upmera/raw/HEAD/releases/UpmeraGallery.apk**
+
+두 앱은 따로 설치하고 따로 업데이트돼요. 하나만 써도 됩니다.
 
 처음 설치할 때 "출처를 알 수 없는 앱 설치"를 허용해야 할 수 있어요.
 
 ## 자동 업데이트
 
-앱을 열 때(1시간에 한 번까지) 저장소의 `releases/latest.json`에서 최신 버전을 확인하고, 새 버전이 있으면 내려받아 설치합니다.
+앱을 열 때(1시간에 한 번까지) 저장소의 `releases/latest.json`(카메라)이나 `releases/gallery.json`(업 갤러리)에서 최신 버전을 확인하고, 새 버전이 있으면 내려받아 설치합니다.
 
 - 처음 한 번은 "이 출처 허용"을 켜고 설치를 확인해야 해요 (안드로이드 보안 정책).
 - 그 다음부터는 Android 12 이상에서 확인 없이 설치됩니다. 설치되면 앱이 닫히니 다시 열면 돼요.
@@ -85,7 +88,7 @@
 1. `gradle.properties`의 `upmeraVersion`을 올립니다 (예: `0.3.0`).
 2. 기존과 **같은 서명 키**로 `./gradlew assembleRelease`를 실행합니다. 키가 다르면 업데이트가 설치되지 않아요.
    서명 키는 환경 변수 `UPMERA_KEYSTORE`(키스토어 경로), `UPMERA_KEYSTORE_PASSWORD`, `UPMERA_KEY_ALIAS`, `UPMERA_KEY_PASSWORD`로 지정합니다.
-3. 빌드된 APK를 `releases/Upmera.apk`에 덮어쓰고, `releases/latest.json`의 `version`(과 `notes`)을 바꿔서 기본 브랜치에 push합니다.
+3. 빌드된 APK(`app/build/outputs/apk/{camera,gallery}/release/`)를 `releases/Upmera.apk`와 `releases/UpmeraGallery.apk`에 덮어쓰고, `releases/latest.json`과 `releases/gallery.json`의 `version`(과 `notes`)을 바꿔서 기본 브랜치에 push합니다.
 
 ```json
 { "version": "0.3.0", "apk": "releases/Upmera.apk", "notes": "변경 내용" }
@@ -110,13 +113,17 @@ Android SDK(플랫폼 35)와 JDK 17 이상이 필요합니다.
 
 ```bash
 ./gradlew assembleDebug     # app/build/outputs/apk/debug/
-./gradlew assembleRelease   # app/build/outputs/apk/release/ (로컬 디버그 키로 서명)
+./gradlew assembleRelease   # app/build/outputs/apk/{camera,gallery}/release/ (로컬 디버그 키로 서명)
 ```
 
 ## 구조
 
 ```
-app/src/main/java/com/upmera/camera/
+app/src/main     두 앱 공통 (업데이트, 테마, 얼굴 계산)
+app/src/camera   카메라 앱 (com.upmera.camera)
+app/src/gallery  업 갤러리 앱 (com.upmera.gallery): edit/, gallery/, video/, ui/
+
+각 폴더의 java/com/upmera/camera/ 아래:
 ├── MainActivity.kt              키 이벤트를 RemoteInputManager로 전달
 ├── AppState.kt                  버튼 신호 → 매칭 → 카메라 동작 연결
 ├── camera/UpmeraCamera.kt       CameraX 기반 촬영/녹화/설정
@@ -132,8 +139,8 @@ app/src/main/java/com/upmera/camera/
 └── ui/                          Compose 화면 (카메라, 이어폰 버튼 설정, 얼굴 기록)
 ```
 
-얼굴 특징 모델 `app/src/main/assets/face_recognizer.tflite`는 Qualcomm AI Hub의 MobileFaceNet TFLite 변환본이에요 (원본 가중치: foamliu/MobileFaceNet, Apache-2.0).
+얼굴 특징 모델 `app/src/camera/assets/face_recognizer.tflite`는 Qualcomm AI Hub의 MobileFaceNet TFLite 변환본이에요 (원본 가중치: foamliu/MobileFaceNet, Apache-2.0).
 
-화질 개선 모델 `app/src/main/assets/photo_enhancer.tflite`는 Qualcomm AI Hub의 Real-ESRGAN-General-x4v3 TFLite 변환본이에요 (원본: xinntao/Real-ESRGAN, BSD-3-Clause, Copyright (c) 2021, Xintao Wang).
+화질 개선 모델 `app/src/gallery/assets/photo_enhancer.tflite`는 Qualcomm AI Hub의 Real-ESRGAN-General-x4v3 TFLite 변환본이에요 (원본: xinntao/Real-ESRGAN, BSD-3-Clause, Copyright (c) 2021, Xintao Wang).
 
-화면 테스트: 폰이나 에뮬레이터를 연결하고 `./gradlew connectedDebugAndroidTest`
+화면 테스트: 폰이나 에뮬레이터를 연결하고 `./gradlew connectedGalleryDebugAndroidTest`

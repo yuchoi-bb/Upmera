@@ -201,10 +201,6 @@ class FaceRecord(context: Context) {
         private const val PREFS = "face_record"
         private const val KEY_FOLDER = "folder"
 
-        /** The face folder without setting up recognition, e.g. for the gallery. */
-        fun relativePath(context: Context): String =
-            "Pictures/" + (context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_FOLDER, null) ?: DEFAULT_FOLDER) + "/"
-
         const val DEFAULT_FOLDER = "Upmera 얼굴"
     }
 }

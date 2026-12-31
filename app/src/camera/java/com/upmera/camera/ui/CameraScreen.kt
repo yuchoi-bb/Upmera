@@ -49,6 +49,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import com.upmera.camera.Apps
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -196,7 +199,28 @@ fun CameraScreen(state: AppState) {
 
         PhotoOptions(state)
         ModeSelector(camera)
-        BottomControls(camera, onShutter = state::shutter, onGallery = { state.screen = Screen.GALLERY })
+        val context = LocalContext.current
+        var offerGallery by remember { mutableStateOf(false) }
+        BottomControls(
+            camera, onShutter = state::shutter,
+            onGallery = { if (!Apps.openGallery(context, state.face.relativePath)) offerGallery = true },
+        )
+        if (offerGallery) {
+            AlertDialog(
+                onDismissRequest = { offerGallery = false },
+                title = { Text("업 갤러리 앱이 필요해요") },
+                text = { Text("사진 보기와 편집은 이제 따로 나온 업 갤러리 앱에서 해요. 받은 파일을 열어 설치해 주세요.") },
+                confirmButton = {
+                    TextButton(onClick = { offerGallery = false; Apps.downloadGallery(context) }) { Text("업 갤러리 받기") }
+                },
+                dismissButton = {
+                    TextButton(onClick = {
+                        offerGallery = false
+                        if (!Apps.openSystemGallery(context)) camera.message = "갤러리를 열지 못했어요"
+                    }) { Text("기본 갤러리 열기") }
+                },
+            )
+        }
     }
 }
 

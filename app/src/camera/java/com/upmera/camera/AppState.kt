@@ -23,7 +23,7 @@ import com.upmera.camera.face.FaceRecord
 import com.upmera.camera.face.FaceVerdict
 import kotlinx.coroutines.launch
 
-enum class Screen { CAMERA, REMOTE_SETTINGS, FACE_SETTINGS, GALLERY }
+enum class Screen { CAMERA, REMOTE_SETTINGS, FACE_SETTINGS }
 
 /** A received button signal and what it did, shown briefly on screen. */
 data class RemoteEvent(

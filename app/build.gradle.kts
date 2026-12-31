@@ -23,7 +23,7 @@ android {
         versionName = upmeraVersion
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
-        // GitHub repository whose releases/latest.json the in-app updater checks.
+        // GitHub repository whose release manifest the in-app updater checks.
         buildConfigField("String", "UPDATE_REPO", "\"yuchoi-bb/Upmera\"")
 
         // The face model's runtime (LiteRT) ships native code; phones only.
@@ -32,6 +32,20 @@ android {
 
     // The face model is memory-mapped from the APK, so it must stay uncompressed.
     androidResources { noCompress += "tflite" }
+
+    // Two apps from one project. Shared code is in src/main, the rest in src/camera and src/gallery.
+    flavorDimensions += "app"
+    productFlavors {
+        create("camera") {
+            dimension = "app"
+            buildConfigField("String", "UPDATE_MANIFEST", "\"releases/latest.json\"")
+        }
+        create("gallery") {
+            dimension = "app"
+            applicationId = "com.upmera.gallery"
+            buildConfigField("String", "UPDATE_MANIFEST", "\"releases/gallery.json\"")
+        }
+    }
 
     signingConfigs {
         // Release key from environment variables if given (e.g. CI); otherwise the
@@ -91,31 +105,34 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.compose.runtime:runtime-livedata")
 
-    implementation("androidx.camera:camera-core:$camerax")
-    implementation("androidx.camera:camera-camera2:$camerax")
-    implementation("androidx.camera:camera-lifecycle:$camerax")
-    implementation("androidx.camera:camera-video:$camerax")
-    implementation("androidx.camera:camera-view:$camerax")
     implementation("androidx.exifinterface:exifinterface:1.3.7")
 
+    // Both apps: face detection (ML Kit) and running networks on the phone (LiteRT)
+    implementation("com.google.android.gms:play-services-mlkit-face-detection:17.1.0")
+    implementation("com.google.ai.edge.litert:litert:1.4.2")
+
+    // Camera
+    "cameraImplementation"("androidx.camera:camera-core:$camerax")
+    "cameraImplementation"("androidx.camera:camera-camera2:$camerax")
+    "cameraImplementation"("androidx.camera:camera-lifecycle:$camerax")
+    "cameraImplementation"("androidx.camera:camera-video:$camerax")
+    "cameraImplementation"("androidx.camera:camera-view:$camerax")
+    // Document scanner and barcode reading (ML Kit via Google Play services)
+    "cameraImplementation"("com.google.android.gms:play-services-mlkit-document-scanner:16.0.0-beta1")
+    "cameraImplementation"("com.google.android.gms:play-services-mlkit-barcode-scanning:18.3.1")
+    // Face record: Google Photos upload
+    "cameraImplementation"("com.google.android.gms:play-services-auth:21.4.0")
+    "cameraImplementation"("androidx.work:work-runtime-ktx:2.10.5")
+
+    // Gallery: background blur, copying text from photos
+    "galleryImplementation"("com.google.android.gms:play-services-mlkit-subject-segmentation:16.0.0-beta1")
+    "galleryImplementation"("com.google.android.gms:play-services-mlkit-text-recognition-korean:16.0.1")
+
     testImplementation("junit:junit:4.13.2")
-    // Screen tests on a device or emulator: ./gradlew connectedDebugAndroidTest
+    // Screen tests on a device or emulator: ./gradlew connectedGalleryDebugAndroidTest
     androidTestImplementation(platform("androidx.compose:compose-bom:2025.06.00"))
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test:runner:1.6.2")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
-
-    // Document scanner and barcode reading (ML Kit via Google Play services)
-    implementation("com.google.android.gms:play-services-mlkit-document-scanner:16.0.0-beta1")
-    implementation("com.google.android.gms:play-services-mlkit-barcode-scanning:18.3.1")
-    // Editor: background blur; gallery: copying text from photos
-    implementation("com.google.android.gms:play-services-mlkit-subject-segmentation:16.0.0-beta1")
-    implementation("com.google.android.gms:play-services-mlkit-text-recognition-korean:16.0.1")
-
-    // Face record: face detection (ML Kit), face embedding (LiteRT), Google Photos upload
-    implementation("com.google.android.gms:play-services-mlkit-face-detection:17.1.0")
-    implementation("com.google.ai.edge.litert:litert:1.4.2")
-    implementation("com.google.android.gms:play-services-auth:21.4.0")
-    implementation("androidx.work:work-runtime-ktx:2.10.5")
 }

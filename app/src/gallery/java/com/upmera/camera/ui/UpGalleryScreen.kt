@@ -91,7 +91,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
-import com.upmera.camera.face.FaceRecord
 import com.upmera.camera.gallery.Album
 import com.upmera.camera.gallery.GalleryItem
 import com.upmera.camera.gallery.GalleryText
@@ -269,7 +268,7 @@ fun UpGalleryScreen(onClose: () -> Unit, onCamera: () -> Unit) {
                         DropdownMenu(menu, onDismissRequest = { menu = false }) {
                             DropdownMenuItem(text = { Text("얼굴 변화 영상 만들기") }, onClick = {
                                 menu = false
-                                val folder = FaceRecord.relativePath(context)
+                                val folder = prefs.faceFolder
                                 faceVideo = items.filter { it.folder == folder }
                             })
                             DropdownMenuItem(text = { Text("비슷한 사진 정리") }, onClick = { menu = false; cleaning = true })

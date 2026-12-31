@@ -27,7 +27,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * Checks the release manifest in the GitHub repository (`releases/latest.json`)
+ * Checks the release manifest in the GitHub repository (`releases/latest.json` for the camera, `releases/gallery.json` for the gallery)
  * for a newer version, downloads its APK and installs it with [PackageInstaller].
  *
  * The first update asks the user to allow "install unknown apps" and to confirm
@@ -162,12 +162,12 @@ class AppUpdater private constructor(private val context: Context) {
     }
 
     /**
-     * Reads `releases/latest.json` from the repository's default branch:
+     * Reads this app's manifest from the repository's default branch:
      * `{"version": "0.2.0", "apk": "releases/Upmera.apk", "notes": "..."}`.
      */
     private fun fetchLatest(): Release? {
         // Query parameters keep the raw-file CDN from serving a stale copy.
-        val conn = open("$RAW_BASE/releases/latest.json?t=${System.currentTimeMillis()}")
+        val conn = open("$RAW_BASE/${BuildConfig.UPDATE_MANIFEST}?t=${System.currentTimeMillis()}")
         try {
             if (conn.responseCode == 404) return null // nothing released yet
             if (conn.responseCode != 200) error("HTTP ${conn.responseCode}")

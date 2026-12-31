@@ -17,7 +17,7 @@ import android.graphics.RectF
 import android.net.Uri
 import android.provider.MediaStore
 import androidx.exifinterface.media.ExifInterface
-import com.upmera.camera.camera.WideCrop
+import com.upmera.camera.ExifTags
 import java.io.File
 import java.io.IOException
 import java.text.SimpleDateFormat
@@ -188,7 +188,7 @@ object PhotoFiles {
             runCatching {
                 val source = resolver.openInputStream(original)!!.use { ExifInterface(it) }
                 val exif = ExifInterface(file)
-                WideCrop.KEEP.filter { it != ExifInterface.TAG_ORIENTATION } // already upright
+                ExifTags.KEEP.filter { it != ExifInterface.TAG_ORIENTATION } // already upright
                     .forEach { tag -> source.getAttribute(tag)?.let { exif.setAttribute(tag, it) } }
                 exif.saveAttributes()
             }

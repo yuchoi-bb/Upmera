@@ -7,6 +7,7 @@ import android.graphics.BitmapRegionDecoder
 import android.graphics.Rect
 import android.net.Uri
 import androidx.exifinterface.media.ExifInterface
+import com.upmera.camera.ExifTags
 import java.io.File
 import java.io.IOException
 import kotlin.math.roundToInt
@@ -72,7 +73,7 @@ object WideCrop {
             if (!ok) throw IOException("cannot encode")
 
             val target = ExifInterface(file)
-            KEEP.forEach { tag -> source.getAttribute(tag)?.let { target.setAttribute(tag, it) } }
+            ExifTags.KEEP.forEach { tag -> source.getAttribute(tag)?.let { target.setAttribute(tag, it) } }
             target.saveAttributes()
 
             val out = resolver.openOutputStream(uri, "rwt") ?: throw IOException("cannot write $uri")
@@ -81,31 +82,4 @@ object WideCrop {
             file.delete()
         }
     }
-
-    /** EXIF tags carried over when a photo is written anew. */
-    internal val KEEP = listOf(
-        ExifInterface.TAG_ORIENTATION,
-        ExifInterface.TAG_DATETIME,
-        ExifInterface.TAG_DATETIME_ORIGINAL,
-        ExifInterface.TAG_DATETIME_DIGITIZED,
-        ExifInterface.TAG_SUBSEC_TIME,
-        ExifInterface.TAG_SUBSEC_TIME_ORIGINAL,
-        ExifInterface.TAG_SUBSEC_TIME_DIGITIZED,
-        ExifInterface.TAG_OFFSET_TIME,
-        ExifInterface.TAG_OFFSET_TIME_ORIGINAL,
-        ExifInterface.TAG_OFFSET_TIME_DIGITIZED,
-        ExifInterface.TAG_MAKE,
-        ExifInterface.TAG_MODEL,
-        ExifInterface.TAG_SOFTWARE,
-        ExifInterface.TAG_EXPOSURE_TIME,
-        ExifInterface.TAG_F_NUMBER,
-        ExifInterface.TAG_APERTURE_VALUE,
-        ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY,
-        ExifInterface.TAG_EXPOSURE_BIAS_VALUE,
-        ExifInterface.TAG_FOCAL_LENGTH,
-        ExifInterface.TAG_FOCAL_LENGTH_IN_35MM_FILM,
-        ExifInterface.TAG_FLASH,
-        ExifInterface.TAG_WHITE_BALANCE,
-        ExifInterface.TAG_METERING_MODE,
-    )
 }
