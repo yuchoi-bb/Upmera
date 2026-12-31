@@ -243,13 +243,15 @@ private fun CleanupContent(store: CleanupStore, items: List<GalleryItem>, onTras
 private fun DayScreen(day: DayCleanup, onTrash: (List<GalleryItem>) -> Unit, onKeepAll: () -> Unit, onClose: () -> Unit) {
     var keep by remember(day.day) { mutableStateOf<Set<Uri>>(emptySet()) }
     var drop by remember(day.day) { mutableStateOf<Set<Uri>>(emptySet()) }
+    /** Thrown away while looking through them big: not shown there again. */
+    var gone by remember(day.day) { mutableStateOf<Set<Uri>>(emptySet()) }
     /** The photo shown big, together with the others of its group. */
     var viewing by remember(day.day) { mutableStateOf<Uri?>(null) }
     val suggested = remember(day) { day.spare.map { it.uri }.toSet() }
     val chosen = day.groups.flatMap { it.items }.filter { (it.uri in suggested && it.uri !in keep) || it.uri in drop }
     val ticked = chosen.map { it.uri }.toSet()
     fun tick(item: GalleryItem, on: Boolean) {
-        if (on) { drop = drop + item.uri; keep = keep - item.uri } else { keep = keep + item.uri; drop = drop - item.uri }
+        if (on) { drop = drop + item.uri; keep = keep - item.uri } else { keep = keep + item.uri; drop = drop - item.uri; gone = gone - item.uri }
     }
 
     ExtraScreen(GalleryText.day(day.day), onClose) {
@@ -274,7 +276,7 @@ private fun DayScreen(day: DayCleanup, onTrash: (List<GalleryItem>) -> Unit, onK
                             Box(
                                 Modifier.size(132.dp)
                                     .then(if (i == g.best) Modifier.border(3.dp, Accent, RoundedCornerShape(4.dp)).padding(3.dp) else Modifier)
-                                    .clickable(onClickLabel = "크게 보기") { viewing = item.uri },
+                                    .clickable(onClickLabel = "크게 보기") { gone = gone - item.uri; viewing = item.uri },
                             ) {
                                 ThumbnailImage(item, Modifier.fillMaxSize())
                                 if (checked) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)))
@@ -304,7 +306,7 @@ private fun DayScreen(day: DayCleanup, onTrash: (List<GalleryItem>) -> Unit, onK
         val upTrashes = remember { GalleryPrefs(context).swipeUpTrashes }
         val groupOf = { shown: GalleryItem -> day.groups.first { shown in it.items } }
         SwipeReview(
-            day.groups.flatMap { it.items }, uri, upTrashes, keepLabel = "남기기",
+            day.groups.flatMap { it.items }, gone, uri, upTrashes, keepLabel = "남기기",
             title = { shown ->
                 val g = groupOf(shown)
                 val i = g.items.indexOf(shown)
@@ -317,8 +319,10 @@ private fun DayScreen(day: DayCleanup, onTrash: (List<GalleryItem>) -> Unit, onK
             decide = { shown, trash ->
                 val oldKeep = keep
                 val oldDrop = drop
-                tick(shown, trash);
-                { keep = oldKeep; drop = oldDrop }
+                val oldGone = gone
+                tick(shown, trash)
+                if (trash) gone = gone + shown.uri;
+                { keep = oldKeep; drop = oldDrop; gone = oldGone }
             },
             onClose = { viewing = null },
         )
@@ -336,10 +340,12 @@ private fun BlurryScreen(
 ) {
     /** Marked as fine while looking through them; only for showing the choice. */
     var fine by remember { mutableStateOf<Set<Uri>>(emptySet()) }
+    /** Thrown away while looking through them big: not shown there again. */
+    var gone by remember { mutableStateOf<Set<Uri>>(emptySet()) }
     var ticked by remember { mutableStateOf<Set<Uri>>(emptySet()) }
     var viewing by remember { mutableStateOf<GalleryItem?>(null) }
     val chosen = items.filter { it.uri in ticked }
-    fun flip(item: GalleryItem) { ticked = if (item.uri in ticked) ticked - item.uri else ticked + item.uri }
+    fun flip(item: GalleryItem) { gone = gone - item.uri; ticked = if (item.uri in ticked) ticked - item.uri else ticked + item.uri }
 
     ExtraScreen("흐린 사진", onClose) {
         if (items.isEmpty()) {
@@ -362,7 +368,7 @@ private fun BlurryScreen(
         ) {
             items(items, key = { it.uri.toString() }) { item ->
                 val on = item.uri in ticked
-                Box(Modifier.aspectRatio(1f).clickable(onClickLabel = "크게 보기") { viewing = item }) {
+                Box(Modifier.aspectRatio(1f).clickable(onClickLabel = "크게 보기") { gone = gone - item.uri; viewing = item }) {
                     ThumbnailImage(item, Modifier.fillMaxSize())
                     if (on) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)))
                     IconButton(onClick = { flip(item) }, modifier = Modifier.align(Alignment.TopEnd)) {
@@ -385,14 +391,16 @@ private fun BlurryScreen(
         val upTrashes = remember { GalleryPrefs(context).swipeUpTrashes }
         val all = remember { items }
         SwipeReview(
-            all, first.uri, upTrashes, keepLabel = "괜찮은 사진",
+            all, gone, first.uri, upTrashes, keepLabel = "괜찮은 사진",
             title = { "${all.indexOf(it) + 1} / ${all.size} · 흐림" },
             strip = { all },
             trashed = { if (it.uri in ticked) true else if (it.uri in fine) false else null },
             decide = { shown, trash ->
                 val oldTicked = ticked
+                val oldGone = gone
                 val wasFine = shown.uri in fine
                 if (trash) {
+                    gone = gone + shown.uri
                     ticked = ticked + shown.uri
                     if (wasFine) { fine = fine - shown.uri; onUnkeep(shown) }
                 } else {
@@ -402,6 +410,7 @@ private fun BlurryScreen(
                 };
                 {
                     ticked = oldTicked
+                    gone = oldGone
                     if (wasFine) { fine = fine + shown.uri; onKeep(setOf(shown.uri.toString())) }
                     else if (!trash) { fine = fine - shown.uri; onUnkeep(shown) }
                 }

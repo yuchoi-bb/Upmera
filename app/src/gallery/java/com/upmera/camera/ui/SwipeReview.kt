@@ -24,12 +24,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -68,13 +70,14 @@ object SwipeMath {
 private val TrashColor = Color(0xFFFF5252)
 private val KeepColor = Color(0xFF00C853)
 
-private class Undo(val page: Int, val text: String, val restore: () -> Unit)
+private class Undo(val photo: GalleryItem, val text: String, val restore: () -> Unit)
 
 /**
  * Photos of a cleanup list full screen, to decide one after the other: swipe one way to
  * trash, the other way to keep ([upTrashes] says which), and the next photo comes up
  * without asking. Sideways only looks at the others.
  *
+ * [gone]: photos already thrown away here; they don't come up again when going back.
  * [title]: what to say about a photo. [strip]: the photos shown small below it.
  * [trashed]: the current choice, null for none yet. [decide] applies a choice and returns
  * how to take it back.
@@ -82,6 +85,7 @@ private class Undo(val page: Int, val text: String, val restore: () -> Unit)
 @Composable
 internal fun SwipeReview(
     items: List<GalleryItem>,
+    gone: Set<Uri>,
     start: Uri,
     upTrashes: Boolean,
     keepLabel: String,
@@ -92,7 +96,9 @@ internal fun SwipeReview(
     onClose: () -> Unit,
 ) {
     // Deciding may shorten the caller's list; the order here must stay put.
-    val list = remember { items }
+    val all = remember { items }
+    val hidden by rememberUpdatedState(gone)
+    val list by remember { derivedStateOf { all.filter { it.uri !in hidden } } }
     val scope = rememberCoroutineScope()
     val pager = rememberPagerState(list.indexOfFirst { it.uri == start }.coerceAtLeast(0)) { list.size }
     var zoomed by remember { mutableStateOf(false) }
@@ -107,7 +113,8 @@ internal fun SwipeReview(
     BackHandler(onBack = onClose)
     LaunchedEffect(pager.settledPage) { zoomed = false }
     LaunchedEffect(undo) { if (undo != null) { delay(4_000); undo = null } }
-    val item = list.getOrNull(pager.currentPage) ?: return
+    // After throwing the last photo away the pager is one page behind for a moment.
+    val item = list.getOrNull(pager.currentPage.coerceAtMost(list.lastIndex)) ?: return
 
     /** Lets the photo fly off ([side]: -1 up, 1 down), notes the choice and goes on. */
     suspend fun choose(page: Int, trash: Boolean, side: Int, height: Float) {
@@ -116,9 +123,12 @@ internal fun SwipeReview(
         try {
             moving = page
             drag.animateTo(side * height, tween(160))
-            val restore = apply(list[page], trash)
-            undo = Undo(page, if (trash) "버렸어요" else "남겼어요", restore)
-            if (page == list.lastIndex) close() else pager.scrollToPage(page + 1)
+            val photo = list[page]
+            val last = page == list.lastIndex
+            val restore = apply(photo, trash)
+            undo = Undo(photo, if (trash) "버렸어요" else "남겼어요", restore)
+            // A photo thrown away leaves the list, so the next one takes its place.
+            if (last) close() else if (!trash) pager.scrollToPage(page + 1)
         } finally {
             drag.snapTo(0f)
             moving = -1
@@ -142,9 +152,10 @@ internal fun SwipeReview(
             Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
                 HorizontalPager(
                     pager, Modifier.fillMaxSize(),
-                    key = { list[it].uri.toString() },
+                    key = { list.getOrNull(it)?.uri?.toString() ?: it },
                     beyondViewportPageCount = 1, pageSpacing = 12.dp, userScrollEnabled = !zoomed && !leaving,
                 ) { page ->
+                    val shown = list.getOrNull(page) ?: return@HorizontalPager
                     Box(
                         Modifier.fillMaxSize()
                             // Zoomed in, a finger moves the photo instead.
@@ -175,7 +186,7 @@ internal fun SwipeReview(
                             // After the gesture, so finger positions don't move along with the photo.
                             .graphicsLayer { if (page == moving) translationY = drag.value },
                     ) {
-                        ViewerPage(list[page], active = page == pager.currentPage, onZoomed = { if (page == pager.currentPage) zoomed = it }, onTap = {}, onPlay = {})
+                        ViewerPage(shown, active = page == pager.currentPage, onZoomed = { if (page == pager.currentPage) zoomed = it }, onTap = {}, onPlay = {})
                     }
                 }
                 if (moving >= 0) {
@@ -183,7 +194,7 @@ internal fun SwipeReview(
                     EdgeHint(up = false, trash = !upTrashes, keepLabel, amount = { drag.value }, Modifier.align(Alignment.BottomCenter))
                 }
             }
-            val small = strip(item)
+            val small = strip(item).filter { it.uri !in gone }
             if (small.size > 1) Filmstrip(small, small.indexOf(item).coerceAtLeast(0)) { i ->
                 val page = list.indexOf(small[i])
                 if (page >= 0) scope.launch { pager.scrollToPage(page) }
@@ -196,7 +207,11 @@ internal fun SwipeReview(
                         TextButton(onClick = {
                             u.restore()
                             undo = null
-                            scope.launch { pager.scrollToPage(u.page) }
+                            scope.launch {
+                                withFrameNanos {} // the photo is back in the list by then
+                                val page = list.indexOf(u.photo)
+                                if (page >= 0) pager.scrollToPage(page)
+                            }
                         }) { Text("취소") }
                     }
                 }

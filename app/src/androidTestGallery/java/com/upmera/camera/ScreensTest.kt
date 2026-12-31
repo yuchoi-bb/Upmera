@@ -477,11 +477,20 @@ class ScreensTest {
             rule.onNodeWithText("취소").performClick() // the suggested one was a mistake
             waitForText("2 / 3 · 추천")
             rule.onNodeWithText("✓ 남기기").assertExists()
+            // Going back must not bring up the photo thrown away first.
+            fun back() = rule.onRoot().performTouchInput { swipe(androidx.compose.ui.geometry.Offset(right * 0.1f, centerY - 200f), androidx.compose.ui.geometry.Offset(right * 0.9f, centerY - 200f), 250) }
+            back()
+            rule.waitForIdle()
+            rule.onNodeWithText("2 / 3 · 추천").assertExists()
             Thread.sleep(1_500)
             shot("cleanup_big")
             swipe(up = false)
             waitForText("3 / 3")
             rule.onNodeWithText("남겼어요").assertExists()
+            back() // a photo that was kept can be looked at again
+            waitForText("2 / 3 · 추천")
+            rule.onRoot().performTouchInput { swipe(androidx.compose.ui.geometry.Offset(right * 0.9f, centerY - 200f), androidx.compose.ui.geometry.Offset(right * 0.1f, centerY - 200f), 250) }
+            waitForText("3 / 3")
             swipe(up = false) // the last one: back to the list
             waitForText("1장 휴지통으로")
             rule.onNodeWithText("1장 휴지통으로", substring = true).performClick()
