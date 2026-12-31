@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Two stacked photos, the front one with a sun and hills. 108dp adaptive canvas. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M42,32 H74 Q78,32 78,36 V62 Q78,66 74,66 H72 V44 Q72,38 66,38 H38 V36 Q38,32 42,32 Z" />
+    <path
+        android:fillColor="#FFFFC83D"
+        android:pathData="M34,42 H64 Q68,42 68,46 V72 Q68,76 64,76 H34 Q30,76 30,72 V46 Q30,42 34,42 Z" />
+    <path
+        android:fillColor="#FF1B1F2A"
+        android:pathData="M34,71 L44,57 L50,65 L55,59 L64,71 Z" />
+    <path
+        android:fillColor="#FF1B1F2A"
+        android:pathData="M57,48 A3.5,3.5 0 1,1 56.99,48 Z" />
+</vector>

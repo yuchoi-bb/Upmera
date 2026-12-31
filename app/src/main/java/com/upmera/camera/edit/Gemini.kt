@@ -58,8 +58,13 @@ object GeminiModels {
         Regex("""\d+(\.\d+)?""").find(name)?.value?.toFloatOrNull() ?: 0f
 }
 
+/** Something that returns an edited version of the first picture. */
+fun interface PictureEditor {
+    fun edit(prompt: String, images: List<Bitmap>, ratio: String?): Bitmap
+}
+
 /** Minimal client for the Gemini API. All calls block: use them off the main thread. */
-class GeminiClient(private val settings: GeminiSettings) {
+class GeminiClient(private val settings: GeminiSettings) : PictureEditor {
 
     /** Checks [key] and remembers it together with the best image model it can use. */
     fun connect(key: String) {
@@ -87,7 +92,7 @@ class GeminiClient(private val settings: GeminiSettings) {
     }
 
     /** Sends the prompt and pictures, returns the edited picture. */
-    fun edit(prompt: String, images: List<Bitmap>, ratio: String?): Bitmap {
+    override fun edit(prompt: String, images: List<Bitmap>, ratio: String?): Bitmap {
         val key = settings.apiKey ?: throw GeminiException("Gemini API 키를 먼저 넣어 주세요")
         val model = settings.model ?: findModel(key).also { settings.model = it }
         val parts = JSONArray().put(JSONObject().put("text", prompt))

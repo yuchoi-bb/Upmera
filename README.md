@@ -26,10 +26,12 @@
 **가로 사진** (카메라 화면의 체크박스)
 - 폰을 세로로 든 채 가로 사진(4:3 또는 16:9)을 찍음. 초광각 렌즈가 있으면 0.75배로 맞춰 가로로 들고 1배로 찍은 것과 같은 폭이 나옴. 사진 전용
 
-**업 갤러리** (카메라 화면 왼쪽 아래 썸네일)
-- 폰의 최근 사진·동영상 보기, 공유
-- **지우기**: 지울 부분을 형광펜처럼 칠하면 Gemini가 그 물체를 지우고 배경으로 채움. 칠한 부분 주변만 Google로 보내고, 지운 자리만 원본에 합침. 결과는 새 파일로 저장
-- 사용자의 Gemini API 키 필요 (앱 안에만 저장). 이미지 모델은 키로 쓸 수 있는 목록에서 자동 선택
+**업 갤러리** (홈 화면의 별도 아이콘, 또는 카메라 화면 왼쪽 아래 썸네일)
+- 날짜별 사진·동영상, 앨범, 즐겨찾기, 휴지통, 검색(날짜·앨범·파일 이름), 여러 장 선택(공유·즐겨찾기·앨범 이동/복사·삭제)
+- 사진 보기: 좌우로 넘기기, 아래 띠에 이전·이후 사진 표시, 확대, 동영상 재생, 슬라이드쇼, 상세 정보, 이름 변경, 배경화면 설정
+- 편집: 화질 개선, 선명하게, 지우기, 자동 보정, 자르기·회전·기울이기, 밝기·색, 필터. 결과는 새 파일로 저장
+- **화질 개선**은 휴대폰 안에서만 동작 (Real-ESRGAN 소형 모델). 노이즈를 줄이고 윤곽을 살리며, 작은 사진은 최대 4배로 키움
+- **지우기**: 지울 부분을 형광펜처럼 칠하면 Gemini가 그 물체를 지우고 배경으로 채움. 칠한 부분 주변만 Google로 보내고, 지운 자리만 원본에 합침. 사용자의 Gemini API 키 필요 (앱 안에만 저장)
 
 **셀카 각도 안내**
 - 전면 카메라 사진 모드에서 얼굴의 상하·좌우·기울기 각도를 재서, 맞으면 녹색, 아니면 붉은색 테두리와 고칠 방향을 표시
@@ -117,9 +119,14 @@ app/src/main/java/com/upmera/camera/
 │   ├── RemoteInputManager.kt    이어폰 버튼 신호 수집 (키·미디어 세션·볼륨)
 │   ├── RemoteModel.kt           신호(Trigger), 동작(CameraAction), 기본 매칭
 │   └── ButtonMappingStore.kt    이어폰별 매칭 저장
-├── edit/                        Gemini로 물체 지우기
+├── edit/                        사진 편집 (화질 개선, 선명하게, 지우기, 색, 자르기)
+├── gallery/                     업 갤러리 (사진 목록, 앨범, 휴지통)
 ├── face/                        얼굴 기록 (얼굴 인식, 폴더 이동, Google 포토 업로드)
 └── ui/                          Compose 화면 (카메라, 이어폰 버튼 설정, 얼굴 기록)
 ```
 
 얼굴 특징 모델 `app/src/main/assets/face_recognizer.tflite`는 Qualcomm AI Hub의 MobileFaceNet TFLite 변환본이에요 (원본 가중치: foamliu/MobileFaceNet, Apache-2.0).
+
+화질 개선 모델 `app/src/main/assets/photo_enhancer.tflite`는 Qualcomm AI Hub의 Real-ESRGAN-General-x4v3 TFLite 변환본이에요 (원본: xinntao/Real-ESRGAN, BSD-3-Clause, Copyright (c) 2021, Xintao Wang).
+
+화면 테스트: 폰이나 에뮬레이터를 연결하고 `./gradlew connectedDebugAndroidTest`

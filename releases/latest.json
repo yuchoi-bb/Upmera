@@ -1,5 +1,5 @@
 {
-  "version": "0.10.0",
+  "version": "0.11.0",
   "apk": "releases/Upmera.apk",
-  "notes": "업 갤러리, 칠한 부분을 Gemini로 지우고 배경 채우기"
+  "notes": "업 갤러리 아이콘, 앨범·휴지통·좌우 넘기기, 화질 개선·선명하게 등 편집 기능"
 }

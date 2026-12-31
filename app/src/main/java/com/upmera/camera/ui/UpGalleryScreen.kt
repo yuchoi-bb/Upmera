@@ -1,49 +1,67 @@
 package com.upmera.camera.ui
 
 import android.Manifest
-import android.content.ContentUris
+import android.app.Activity
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
-import android.provider.MediaStore
+import android.provider.Settings
 import android.util.LruCache
 import android.util.Size
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.AutoFixHigh
-import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.automirrored.filled.DriveFileMove
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.RestoreFromTrash
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -54,11 +72,14 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -66,25 +87,80 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
-import com.upmera.camera.edit.PhotoFiles
+import com.upmera.camera.gallery.Album
+import com.upmera.camera.gallery.GalleryItem
+import com.upmera.camera.gallery.GalleryText
+import com.upmera.camera.gallery.MediaLibrary
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** A photo or video on the phone. */
-data class GalleryItem(val uri: Uri, val mime: String, val video: Boolean)
+private enum class GalleryTab(val label: String) { PHOTOS("사진"), ALBUMS("앨범"), FAVORITES("즐겨찾기"), TRASH("휴지통") }
 
-private val GalleryBackground = Color(0xFF0E1015)
+internal val GalleryBackground = Color(0xFF0E1015)
+internal val Faint = Color.White.copy(alpha = 0.65f)
 
-/** 업 갤러리: recent photos → one photo → erase parts of it. */
+/** Changes to photos that need the system's "allow?" screen first. */
+class GalleryActions(
+    private val context: Context,
+    private val confirm: (PendingIntent?, suspend () -> Unit) -> Unit,
+    private val library: MediaLibrary,
+) {
+    fun trash(items: List<GalleryItem>, on: Boolean) = confirm(library.trash(items.map { it.uri }, on)) {}
+    fun delete(items: List<GalleryItem>) = confirm(library.delete(items.map { it.uri })) {}
+    fun favorite(items: List<GalleryItem>, on: Boolean) = confirm(library.favorite(items.map { it.uri }, on)) {}
+    fun rename(item: GalleryItem, title: String) = confirm(library.write(listOf(item.uri))) {
+        if (!withContext(Dispatchers.IO) { library.rename(item, title) }) toast("이름을 바꾸지 못했어요")
+    }
+    fun move(items: List<GalleryItem>, folder: String) = confirm(library.write(items.map { it.uri })) {
+        report(withContext(Dispatchers.IO) { library.move(items, folder) }, items.size, "옮겼어요")
+    }
+    suspend fun copy(items: List<GalleryItem>, folder: String) =
+        report(withContext(Dispatchers.IO) { library.copy(items, folder) }, items.size, "복사했어요")
+
+    fun share(items: List<GalleryItem>) {
+        if (items.isEmpty()) return
+        val mime = when {
+            items.size == 1 -> items[0].mime
+            items.all { it.video } -> "video/*"
+            items.none { it.video } -> "image/*"
+            else -> "*/*"
+        }
+        val send = if (items.size == 1) {
+            Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, items[0].uri)
+        } else {
+            Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(items.map { it.uri }))
+        }
+        send.setType(mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        runCatching { context.startActivity(Intent.createChooser(send, null)) }.onFailure { toast("공유하지 못했어요. 더 적게 골라 보세요") }
+    }
+
+    fun toast(text: String) = Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
+
+    private fun report(failed: Int, total: Int, done: String) =
+        toast(if (failed == 0) "${total}개를 $done" else "${total - failed}개를 $done · ${failed}개는 실패")
+}
+
+/** 업 갤러리: photos by day, albums, favorites and trash. */
 @Composable
-fun UpGalleryScreen(onClose: () -> Unit, onOpenSystemGallery: () -> Unit) {
+fun UpGalleryScreen(onClose: () -> Unit, onCamera: () -> Unit) {
     val context = LocalContext.current
-    var items by remember { mutableStateOf<List<GalleryItem>?>(null) }
+    val scope = rememberCoroutineScope()
+    val library = remember { MediaLibrary(context) }
+    var all by remember { mutableStateOf<List<GalleryItem>?>(null) }
+    var trashed by remember { mutableStateOf<List<GalleryItem>>(emptyList()) }
     var reload by remember { mutableIntStateOf(0) }
-    var viewing by remember { mutableStateOf<GalleryItem?>(null) }
-    var editing by remember { mutableStateOf(false) }
     var fullAccess by remember { mutableStateOf(hasPhotoAccess(context)) }
-    val grid = rememberLazyGridState()
+
+    var tab by remember { mutableStateOf(GalleryTab.PHOTOS) }
+    var album by remember { mutableStateOf<Long?>(null) }
+    var search by remember { mutableStateOf<String?>(null) }
+    var selected by remember { mutableStateOf<Set<Uri>>(emptySet()) }
+    var viewing by remember { mutableStateOf<Uri?>(null) }
+    var columns by remember { mutableIntStateOf(4) }
+    var pickAlbum by remember { mutableStateOf(false) }
+    val photosGrid = rememberLazyGridState()
+    val albumsGrid = rememberLazyGridState()
 
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { reload++ }
     LaunchedEffect(Unit) { if (!fullAccess) ask.launch(photoPermissions()) }
@@ -94,67 +170,291 @@ fun UpGalleryScreen(onClose: () -> Unit, onOpenSystemGallery: () -> Unit) {
     }
     LaunchedEffect(reload) {
         fullAccess = hasPhotoAccess(context)
-        items = withContext(Dispatchers.IO) { runCatching { recentMedia(context) }.getOrDefault(emptyList()) }
+        withContext(Dispatchers.IO) {
+            val items = runCatching { library.load() }.getOrDefault(emptyList())
+            val gone = runCatching { library.load(trash = true) }.getOrDefault(emptyList())
+            withContext(Dispatchers.Main) { all = items; trashed = gone }
+        }
     }
 
-    BackHandler(onBack = onClose)
+    var afterAllowed by remember { mutableStateOf<(suspend () -> Unit)?>(null) }
+    val allow = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+        val next = afterAllowed
+        afterAllowed = null
+        if (result.resultCode == Activity.RESULT_OK) scope.launch {
+            next?.invoke()
+            selected = emptySet()
+            reload++
+        }
+    }
+    val actions = remember {
+        GalleryActions(context, { request, next ->
+            if (request == null) {
+                Toast.makeText(context, "Android 11 이상에서 쓸 수 있어요", Toast.LENGTH_SHORT).show()
+            } else {
+                afterAllowed = next
+                allow.launch(IntentSenderRequest.Builder(request).build())
+            }
+        }, library)
+    }
+
+    val items = all ?: emptyList()
+    val shown = remember(items, trashed, tab, album, search) {
+        val base = when (tab) {
+            GalleryTab.PHOTOS -> items
+            GalleryTab.ALBUMS -> album?.let { id -> items.filter { it.albumId == id } } ?: emptyList()
+            GalleryTab.FAVORITES -> items.filter { it.favorite }
+            GalleryTab.TRASH -> trashed
+        }
+        val q = search?.trim().orEmpty()
+        if (q.isEmpty()) base else base.filter { GalleryText.matches(q, it.name, it.album, it.day, it.video) }
+    }
+    val chosen = shown.filter { it.uri in selected }
+
+    BackHandler {
+        when {
+            selected.isNotEmpty() -> selected = emptySet()
+            search != null -> search = null
+            album != null -> album = null
+            tab != GalleryTab.PHOTOS -> tab = GalleryTab.PHOTOS
+            else -> onClose()
+        }
+    }
+
     Surface(Modifier.fillMaxSize(), color = GalleryBackground) {
-        Column(Modifier.fillMaxSize().systemBarsPadding()) {
+        Column(Modifier.fillMaxSize().systemBarsPadding().imePadding()) {
             Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
-                BackButton(onClose)
-                Text("업 갤러리", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-                Spacer(Modifier.weight(1f))
-                TextButton(onClick = onOpenSystemGallery) { Text("갤러리 앱 열기") }
-            }
-            if (!fullAccess) {
-                Row(
-                    Modifier.fillMaxWidth().background(Color(0xFF1C1F26)).padding(start = 16.dp, end = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        "일부 사진만 보여요. 다른 사진도 보려면 사진 권한을 '모두 허용'해 주세요.",
-                        color = Color.White.copy(alpha = 0.8f), fontSize = 13.sp, modifier = Modifier.weight(1f).padding(vertical = 10.dp),
-                    )
+                if (selected.isNotEmpty()) {
+                    IconButton(onClick = { selected = emptySet() }) { Icon(Icons.Filled.Close, "선택 취소", tint = Color.White) }
+                    Text("${chosen.size}개 선택", color = Color.White, fontSize = 18.sp, modifier = Modifier.weight(1f))
                     TextButton(onClick = {
-                        context.startActivity(
-                            Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
-                                .setData(Uri.fromParts("package", context.packageName, null)),
-                        )
-                    }) { Text("설정") }
+                        selected = if (chosen.size == shown.size) emptySet() else shown.map { it.uri }.toSet()
+                    }) { Text("전체") }
+                } else if (search != null) {
+                    BackButton { search = null }
+                    OutlinedTextField(
+                        value = search.orEmpty(), onValueChange = { search = it }, singleLine = true,
+                        placeholder = { Text("날짜, 앨범, 파일 이름") }, modifier = Modifier.weight(1f).padding(end = 12.dp),
+                    )
+                } else {
+                    BackButton { if (album != null) album = null else onClose() }
+                    Text(
+                        if (album != null) shown.firstOrNull()?.album ?: "앨범" else "업 갤러리",
+                        color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (tab != GalleryTab.ALBUMS || album != null) {
+                        IconButton(onClick = { search = "" }) { Icon(Icons.Filled.Search, "검색", tint = Color.White) }
+                        IconButton(onClick = { columns = if (columns == 6) 3 else columns + 1 }) {
+                            Icon(Icons.Filled.GridView, "사진 크기 바꾸기", tint = Color.White)
+                        }
+                    }
+                    IconButton(onClick = onCamera) { Icon(Icons.Filled.PhotoCamera, "카메라", tint = Color.White) }
                 }
             }
-            val list = items
-            if (list != null && list.isEmpty()) {
-                Text("사진이 없어요", color = Color.White.copy(alpha = 0.6f), modifier = Modifier.padding(24.dp))
+            if (!fullAccess) AccessHint()
+
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                if (tab == GalleryTab.ALBUMS && album == null) {
+                    AlbumGrid(remember(items) { library.albums(items) }, albumsGrid) { album = it.id }
+                } else if (all != null && shown.isEmpty()) {
+                    Text(
+                        when {
+                            !search.isNullOrBlank() -> "찾는 사진이 없어요"
+                            tab == GalleryTab.FAVORITES -> "사진을 볼 때 하트를 누르면 여기에 모여요"
+                            tab == GalleryTab.TRASH -> "휴지통이 비어 있어요. 버린 사진은 30일 뒤 완전히 지워져요"
+                            else -> "사진이 없어요"
+                        },
+                        color = Faint, modifier = Modifier.padding(24.dp),
+                    )
+                } else {
+                    PhotoGrid(
+                        shown, columns, selected,
+                        state = if (tab == GalleryTab.PHOTOS && search == null) photosGrid else remember(tab, album, search) { LazyGridState() },
+                        onOpen = { viewing = it.uri },
+                        onSelect = { picked -> selected = if (picked.all { it in selected }) selected - picked.toSet() else selected + picked },
+                    )
+                }
             }
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(3),
-                state = grid,
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-                modifier = Modifier.fillMaxSize(),
-            ) {
-                items(list ?: emptyList(), key = { it.uri.toString() }) { item ->
-                    Thumbnail(item) { if (item.video) openExternally(context, item) else viewing = item }
+
+            if (selected.isNotEmpty()) {
+                Row(Modifier.fillMaxWidth().background(Color(0xFF1C1F26)), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    if (tab == GalleryTab.TRASH) {
+                        ActionButton(Icons.Filled.RestoreFromTrash, "복원") { actions.trash(chosen, false) }
+                        ActionButton(Icons.Filled.Delete, "완전히 삭제") { actions.delete(chosen) }
+                    } else {
+                        ActionButton(Icons.Filled.Share, "공유") { actions.share(chosen) }
+                        val on = !chosen.all { it.favorite }
+                        ActionButton(Icons.Filled.Favorite, if (on) "즐겨찾기" else "해제") { actions.favorite(chosen, on) }
+                        ActionButton(Icons.AutoMirrored.Filled.DriveFileMove, "이동·복사") { pickAlbum = true }
+                        ActionButton(Icons.Filled.Delete, "휴지통") { actions.trash(chosen, true) }
+                    }
+                }
+            } else {
+                Row(Modifier.fillMaxWidth().background(Color(0xFF15171C)), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    GalleryTab.entries.forEach { t ->
+                        Text(
+                            t.label,
+                            color = if (t == tab) Accent else Faint,
+                            fontWeight = if (t == tab) FontWeight.Bold else FontWeight.Normal,
+                            modifier = Modifier.clip(RoundedCornerShape(50))
+                                .clickable { tab = t; album = null; search = null }
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                        )
+                    }
                 }
             }
         }
     }
 
-    viewing?.let { item ->
-        if (editing) {
-            EraserScreen(
-                uri = item.uri,
-                onClose = { editing = false },
-                onSaved = { saved ->
-                    editing = false
-                    viewing = GalleryItem(saved, "image/jpeg", false)
-                    reload++
-                },
+    if (pickAlbum) {
+        AlbumPicker(
+            albums = remember(items) { library.albums(items) },
+            onDismiss = { pickAlbum = false },
+            onPicked = { folder, copy ->
+                pickAlbum = false
+                if (copy) scope.launch { actions.copy(chosen, folder); selected = emptySet(); reload++ } else actions.move(chosen, folder)
+            },
+        )
+    }
+
+    viewing?.let { uri ->
+        PhotoViewer(
+            items = shown,
+            start = uri,
+            inTrash = tab == GalleryTab.TRASH,
+            albums = remember(items) { library.albums(items) },
+            library = library,
+            actions = actions,
+            onChanged = { reload++ },
+            onClose = { viewing = null },
+        )
+    }
+}
+
+@Composable
+private fun AccessHint() {
+    val context = LocalContext.current
+    Row(
+        Modifier.fillMaxWidth().background(Color(0xFF1C1F26)).padding(start = 16.dp, end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            "일부 사진만 보여요. 다른 사진도 보려면 사진 권한을 '모두 허용'해 주세요.",
+            color = Color.White.copy(alpha = 0.8f), fontSize = 13.sp, modifier = Modifier.weight(1f).padding(vertical = 10.dp),
+        )
+        TextButton(onClick = {
+            context.startActivity(
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).setData(Uri.fromParts("package", context.packageName, null)),
             )
-        } else {
-            PhotoViewer(item, onClose = { viewing = null }, onEdit = { editing = true })
+        }) { Text("설정") }
+    }
+}
+
+@Composable
+private fun PhotoGrid(
+    items: List<GalleryItem>,
+    columns: Int,
+    selected: Set<Uri>,
+    state: LazyGridState,
+    onOpen: (GalleryItem) -> Unit,
+    onSelect: (List<Uri>) -> Unit,
+) {
+    val days = remember(items) { items.groupBy { it.day }.toList() }
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(columns),
+        state = state,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        days.forEach { (day, list) ->
+            item(key = "day $day", span = { GridItemSpan(maxLineSpan) }, contentType = "day") {
+                Row(Modifier.padding(start = 12.dp, top = 14.dp, bottom = 6.dp, end = 12.dp)) {
+                    Text(GalleryText.day(day), color = Color.White, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    if (selected.isNotEmpty()) {
+                        Text("이 날 모두", color = Accent, fontSize = 13.sp, modifier = Modifier.clickable { onSelect(list.map { it.uri }) })
+                    }
+                }
+            }
+            items(list, key = { it.uri.toString() }, contentType = { "photo" }) { item ->
+                Thumbnail(
+                    item, selecting = selected.isNotEmpty(), checked = item.uri in selected,
+                    onClick = { if (selected.isNotEmpty()) onSelect(listOf(item.uri)) else onOpen(item) },
+                    onLongClick = { onSelect(listOf(item.uri)) },
+                )
+            }
         }
+    }
+}
+
+@Composable
+private fun AlbumGrid(albums: List<Album>, state: LazyGridState, onOpen: (Album) -> Unit) {
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(3), state = state,
+        contentPadding = PaddingValues(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        items(albums, key = { it.id }) { a ->
+            Column(Modifier.clickable { onOpen(a) }) {
+                Box(Modifier.clip(RoundedCornerShape(14.dp))) { ThumbnailImage(a.cover, Modifier.aspectRatio(1f)) }
+                Text(a.name, color = Color.White, fontSize = 14.sp, maxLines = 1, modifier = Modifier.padding(top = 4.dp))
+                Text("${a.count}", color = Faint, fontSize = 12.sp)
+            }
+        }
+    }
+}
+
+/** Existing albums plus "new album"; [onPicked] gets the folder and whether to copy. */
+@Composable
+internal fun AlbumPicker(albums: List<Album>, onDismiss: () -> Unit, onPicked: (String, Boolean) -> Unit) {
+    var copy by remember { mutableStateOf(false) }
+    var name by remember { mutableStateOf("") }
+    // MediaStore lets apps put photos and videos only in these folders.
+    val usable = albums.filter { it.folder.startsWith("DCIM/") || it.folder.startsWith("Pictures/") }
+    val valid = name.isNotBlank() && name.none { it in "/\\:*?\"<>|" } && ".." !in name
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (copy) "어디로 복사할까요?" else "어디로 옮길까요?") },
+        text = {
+            Column {
+                Row {
+                    TextButton(onClick = { copy = false }) { Text("이동", color = if (!copy) Accent else Faint) }
+                    TextButton(onClick = { copy = true }) { Text("복사", color = if (copy) Accent else Faint) }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(name, { name = it }, singleLine = true, label = { Text("새 앨범 이름") }, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { onPicked("Pictures/${name.trim()}/", copy) }, enabled = valid) { Text("만들기") }
+                }
+                LazyColumn(Modifier.height(280.dp)) {
+                    items(usable, key = { it.id }) { a ->
+                        Row(
+                            Modifier.fillMaxWidth().clickable { onPicked(a.folder, copy) }.padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(Modifier.clip(RoundedCornerShape(8.dp))) { ThumbnailImage(a.cover, Modifier.size(44.dp)) }
+                            Text("${a.name} (${a.count})", modifier = Modifier.padding(start = 12.dp), maxLines = 1)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text("취소") } },
+    )
+}
+
+@Composable
+internal fun ActionButton(icon: ImageVector, label: String, tint: Color = Color.White, enabled: Boolean = true, onClick: () -> Unit) {
+    val color = if (enabled) tint else tint.copy(alpha = 0.3f)
+    Column(
+        Modifier.clip(RoundedCornerShape(12.dp)).clickable(enabled = enabled, onClick = onClick).padding(horizontal = 10.dp, vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(icon, contentDescription = null, tint = color)
+        Text(label, color = color, fontSize = 11.sp, maxLines = 1)
     }
 }
 
@@ -165,77 +465,50 @@ internal fun BackButton(onClick: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun Thumbnail(item: GalleryItem, onClick: () -> Unit) {
-    val context = LocalContext.current
-    val image by produceState(thumbnails[item.uri], item.uri) {
-        if (value == null) {
-            value = withContext(Dispatchers.IO) {
-                runCatching { context.contentResolver.loadThumbnail(item.uri, Size(320, 320), null) }.getOrNull()
-            }?.also { thumbnails.put(item.uri, it) }
-        }
-    }
-    Box(Modifier.aspectRatio(1f).background(Color(0xFF1C1F26)).clickable(onClick = onClick)) {
-        image?.let {
-            Image(it.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-        }
+private fun Thumbnail(item: GalleryItem, selecting: Boolean, checked: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
+    Box(Modifier.aspectRatio(1f).combinedClickable(onClick = onClick, onLongClick = onLongClick)) {
+        ThumbnailImage(item, Modifier.fillMaxSize())
         if (item.video) {
+            Row(Modifier.align(Alignment.BottomStart).padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.PlayCircle, contentDescription = "동영상", tint = Color.White, modifier = Modifier.size(14.dp))
+                Spacer(Modifier.size(3.dp))
+                Text(GalleryText.duration(item.durationMs), color = Color.White, fontSize = 11.sp)
+            }
+        }
+        if (item.favorite) {
             Icon(
-                Icons.Filled.PlayCircle, contentDescription = "동영상", tint = Color.White,
-                modifier = Modifier.align(Alignment.Center).size(32.dp),
+                Icons.Filled.Favorite, contentDescription = "즐겨찾기", tint = Color.White,
+                modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp).size(14.dp),
+            )
+        }
+        if (selecting) {
+            if (checked) Box(Modifier.fillMaxSize().background(Accent.copy(alpha = 0.3f)))
+            Icon(
+                Icons.Filled.CheckCircle, contentDescription = if (checked) "선택됨" else "선택 안 됨",
+                tint = if (checked) Accent else Color.White.copy(alpha = 0.5f),
+                modifier = Modifier.align(Alignment.TopStart).padding(4.dp).size(20.dp),
             )
         }
     }
 }
 
 @Composable
-private fun PhotoViewer(item: GalleryItem, onClose: () -> Unit, onEdit: () -> Unit) {
+internal fun ThumbnailImage(item: GalleryItem, modifier: Modifier, scale: ContentScale = ContentScale.Crop) {
     val context = LocalContext.current
-    BackHandler(onBack = onClose)
-    val photo by produceState<Result<Bitmap>?>(null, item.uri) {
-        value = withContext(Dispatchers.IO) { runCatching { PhotoFiles.load(context, item.uri, maxSide = 2048) } }
+    val image by produceState(thumbnails[item.uri], item.uri) {
+        value = thumbnails[item.uri] ?: withContext(Dispatchers.IO) {
+            runCatching { context.contentResolver.loadThumbnail(item.uri, Size(320, 320), null) }.getOrNull()
+        }?.also { thumbnails.put(item.uri, it) }
     }
-    Surface(Modifier.fillMaxSize(), color = Color.Black) {
-        Column(Modifier.fillMaxSize().systemBarsPadding()) {
-            Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) { BackButton(onClose) }
-            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                photo?.onSuccess {
-                    Image(it.asImageBitmap(), contentDescription = "사진", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
-                }?.onFailure { Text("사진을 열지 못했어요", color = Color.White) }
-            }
-            Row(
-                Modifier.fillMaxWidth().padding(16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Button(onClick = onEdit, enabled = photo?.isSuccess == true, modifier = Modifier.weight(1f)) {
-                    Icon(Icons.Filled.AutoFixHigh, contentDescription = null)
-                    Spacer(Modifier.width(6.dp))
-                    Text("편집 (지우기)")
-                }
-                OutlinedButton(onClick = {
-                    val send = Intent(Intent.ACTION_SEND).setType(item.mime)
-                        .putExtra(Intent.EXTRA_STREAM, item.uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    runCatching { context.startActivity(Intent.createChooser(send, null)) }
-                }) { Icon(Icons.Filled.Share, contentDescription = "공유") }
-                OutlinedButton(onClick = { openExternally(context, item) }) {
-                    Icon(Icons.Filled.PhotoLibrary, contentDescription = "갤러리 앱에서 보기")
-                }
-            }
-        }
+    Box(modifier.background(Color(0xFF1C1F26))) {
+        image?.let { Image(it.asImageBitmap(), contentDescription = null, contentScale = scale, modifier = Modifier.fillMaxSize()) }
     }
 }
 
-private val thumbnails = object : LruCache<Uri, Bitmap>(48 * 1024 * 1024) {
+private val thumbnails = object : LruCache<Uri, Bitmap>(64 * 1024 * 1024) {
     override fun sizeOf(key: Uri, value: Bitmap) = value.byteCount
-}
-
-private fun openExternally(context: Context, item: GalleryItem) {
-    runCatching {
-        context.startActivity(
-            Intent(Intent.ACTION_VIEW).setDataAndType(item.uri, item.mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
-        )
-    }
 }
 
 private fun photoPermissions(): Array<String> = when {
@@ -252,26 +525,3 @@ private fun hasPhotoAccess(context: Context): Boolean = ContextCompat.checkSelfP
     context,
     if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_IMAGES else Manifest.permission.READ_EXTERNAL_STORAGE,
 ) == PackageManager.PERMISSION_GRANTED
-
-/** Photos and videos, newest first. Without permission: only those this app made. */
-private fun recentMedia(context: Context): List<GalleryItem> {
-    val type = MediaStore.Files.FileColumns.MEDIA_TYPE
-    val image = MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE
-    val video = MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO
-    return context.contentResolver.query(
-        MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL),
-        arrayOf(MediaStore.MediaColumns._ID, type, MediaStore.MediaColumns.MIME_TYPE),
-        "$type IN ($image, $video)",
-        null,
-        "${MediaStore.MediaColumns.DATE_ADDED} DESC, ${MediaStore.MediaColumns._ID} DESC",
-    )?.use { c ->
-        buildList(c.count) {
-            while (c.moveToNext()) {
-                val isVideo = c.getInt(1) == video
-                val base = if (isVideo) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-                val mime = c.getString(2) ?: if (isVideo) "video/*" else "image/*"
-                add(GalleryItem(ContentUris.withAppendedId(base, c.getLong(0)), mime, isVideo))
-            }
-        }
-    } ?: emptyList()
-}

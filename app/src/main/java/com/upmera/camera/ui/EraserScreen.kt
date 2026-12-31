@@ -5,7 +5,6 @@ import android.graphics.Bitmap
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
@@ -24,7 +23,6 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
@@ -32,7 +30,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -67,7 +64,6 @@ import com.upmera.camera.edit.GeminiClient
 import com.upmera.camera.edit.GeminiException
 import com.upmera.camera.edit.GeminiSettings
 import com.upmera.camera.edit.ObjectEraser
-import com.upmera.camera.edit.PhotoFiles
 import com.upmera.camera.edit.Stroke
 import com.upmera.camera.edit.toPath
 import kotlinx.coroutines.CancellationException
@@ -82,30 +78,23 @@ private val Marker = Color(0xFFFFEB3B).copy(alpha = 0.55f)
 
 /** Paint over something like with a highlighter, then have Gemini erase it. */
 @Composable
-fun EraserScreen(uri: Uri, onClose: () -> Unit, onSaved: (Uri) -> Unit) {
+fun EraserScreen(source: Bitmap, onClose: () -> Unit, onDone: (Bitmap) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val settings = remember { GeminiSettings(context) }
     val client = remember { GeminiClient(settings) }
 
-    var photo by remember { mutableStateOf<Bitmap?>(null) }
+    var photo by remember { mutableStateOf<Bitmap?>(source) }
     /** The picture before the last erase, for undo and comparing. */
     var previous by remember { mutableStateOf<Bitmap?>(null) }
     var comparing by remember { mutableStateOf(false) }
-    var original by remember { mutableStateOf<Bitmap?>(null) }
-    val edited = photo != null && photo !== original
+    val edited = photo !== source
     val strokes = remember { mutableStateListOf<Stroke>() }
     var brush by remember { mutableFloatStateOf(28f) } // dp on screen
     var busy by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var askKey by remember { mutableStateOf(false) }
     var askLeave by remember { mutableStateOf(false) }
-
-    LaunchedEffect(uri) {
-        photo = withContext(Dispatchers.IO) { runCatching { PhotoFiles.load(context, uri) }.getOrNull() }
-        original = photo
-        if (photo == null) error = "사진을 열지 못했어요"
-    }
 
     fun run(label: String, block: suspend () -> Unit) {
         busy = label
@@ -130,12 +119,12 @@ fun EraserScreen(uri: Uri, onClose: () -> Unit, onSaved: (Uri) -> Unit) {
     }
 
     fun erase() {
-        val source = photo ?: return
+        val current = photo ?: return
         if (settings.apiKey == null) { askKey = true; return }
         val painted = strokes.toList()
         run("Gemini가 지우는 중… (10~30초)") {
-            val result = withContext(Dispatchers.IO) { ObjectEraser(client).erase(source, painted) }
-            previous = source
+            val result = withContext(Dispatchers.IO) { ObjectEraser(client).erase(current, painted) }
+            previous = current
             photo = result
             strokes.clear()
         }
@@ -152,16 +141,10 @@ fun EraserScreen(uri: Uri, onClose: () -> Unit, onSaved: (Uri) -> Unit) {
                 Spacer(Modifier.weight(1f))
                 TextButton(onClick = { askKey = true }, enabled = busy == null) { Text("API 키") }
                 Button(
-                    onClick = {
-                        val result = photo ?: return@Button
-                        run("저장하는 중…") {
-                            val saved = withContext(Dispatchers.IO) { PhotoFiles.saveCopy(context, uri, result) }
-                            onSaved(saved)
-                        }
-                    },
+                    onClick = { photo?.let(onDone) },
                     enabled = edited && busy == null,
                     modifier = Modifier.padding(end = 12.dp),
-                ) { Text("저장") }
+                ) { Text("적용") }
             }
 
             Box(Modifier.weight(1f).fillMaxWidth().clipToBounds(), contentAlignment = Alignment.Center) {
@@ -175,15 +158,7 @@ fun EraserScreen(uri: Uri, onClose: () -> Unit, onSaved: (Uri) -> Unit) {
                     )
                 }
                 busy?.let {
-                    Column(
-                        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)),
-                        verticalArrangement = Arrangement.Center,
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        CircularProgressIndicator()
-                        Spacer(Modifier.height(12.dp))
-                        Text(it, color = Color.White)
-                    }
+                    Busy(it)
                 }
             }
 
@@ -191,7 +166,7 @@ fun EraserScreen(uri: Uri, onClose: () -> Unit, onSaved: (Uri) -> Unit) {
                 Text(
                     error ?: when {
                         strokes.isNotEmpty() -> "다 칠했으면 '지우고 배경 채우기'를 누르세요"
-                        edited -> "더 지울 부분을 칠하거나 저장하세요"
+                        edited -> "더 지울 부분을 칠하거나 '적용'을 누르세요"
                         else -> "지울 부분을 형광펜처럼 칠하세요 · 두 손가락으로 확대"
                     },
                     color = if (error != null) Color(0xFFFF8A65) else Color.White.copy(alpha = 0.75f),
@@ -237,7 +212,7 @@ fun EraserScreen(uri: Uri, onClose: () -> Unit, onSaved: (Uri) -> Unit) {
     if (askLeave) {
         AlertDialog(
             onDismissRequest = { askLeave = false },
-            title = { Text("저장하지 않고 나갈까요?") },
+            title = { Text("적용하지 않고 나갈까요?") },
             text = { Text("지운 결과가 사라져요. 원본 사진은 그대로 있어요.") },
             confirmButton = { TextButton(onClick = onClose) { Text("나가기") } },
             dismissButton = { TextButton(onClick = { askLeave = false }) { Text("계속 편집") } },

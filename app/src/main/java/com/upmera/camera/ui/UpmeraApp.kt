@@ -42,7 +42,7 @@ import com.upmera.camera.Screen
 val Accent = Color(0xFFFFC83D)
 
 @Composable
-fun UpmeraApp(state: AppState) {
+fun UpmeraTheme(content: @Composable () -> Unit) {
     MaterialTheme(
         colorScheme = darkColorScheme(
             primary = Accent,
@@ -51,7 +51,13 @@ fun UpmeraApp(state: AppState) {
             background = Color.Black,
             surface = Color(0xFF15171C),
         ),
-    ) {
+        content = content,
+    )
+}
+
+@Composable
+fun UpmeraApp(state: AppState) {
+    UpmeraTheme {
         val context = LocalContext.current
         val lifecycleOwner = LocalLifecycleOwner.current
         var cameraGranted by remember {
@@ -115,7 +121,10 @@ fun UpmeraApp(state: AppState) {
                             state.screen = Screen.CAMERA
                             state.camera.refreshLatestMedia()
                         },
-                        onOpenSystemGallery = { openGallery(context, state.camera) },
+                        onCamera = {
+                            state.screen = Screen.CAMERA
+                            state.camera.refreshLatestMedia()
+                        },
                     )
                 }
                 if (state.screen == Screen.FACE_SETTINGS) {

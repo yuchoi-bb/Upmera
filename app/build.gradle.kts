@@ -21,6 +21,7 @@ android {
         targetSdk = 35
         versionCode = upmeraVersionCode
         versionName = upmeraVersion
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         // GitHub repository whose releases/latest.json the in-app updater checks.
         buildConfigField("String", "UPDATE_REPO", "\"yuchoi-bb/Upmera\"")
@@ -49,6 +50,9 @@ android {
     }
 
     buildTypes {
+        debug {
+            ndk { abiFilters += "x86_64" } // emulators
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
@@ -95,6 +99,12 @@ dependencies {
     implementation("androidx.exifinterface:exifinterface:1.3.7")
 
     testImplementation("junit:junit:4.13.2")
+    // Screen tests on a device or emulator: ./gradlew connectedDebugAndroidTest
+    androidTestImplementation(platform("androidx.compose:compose-bom:2025.06.00"))
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 
     // Document scanner and barcode reading (ML Kit via Google Play services)
     implementation("com.google.android.gms:play-services-mlkit-document-scanner:16.0.0-beta1")

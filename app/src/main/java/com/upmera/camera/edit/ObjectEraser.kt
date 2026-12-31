@@ -30,7 +30,7 @@ import kotlin.math.roundToInt
 class Stroke(val points: List<Float>, val width: Float)
 
 /** Removes what was painted from a photo with Gemini. All calls block. */
-class ObjectEraser(private val gemini: GeminiClient) {
+class ObjectEraser(private val gemini: PictureEditor) {
 
     /**
      * Only the surroundings of the painted area are sent, and only the erased area is

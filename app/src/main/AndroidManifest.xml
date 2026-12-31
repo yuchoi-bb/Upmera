@@ -44,6 +44,22 @@
             </intent-filter>
         </activity>
 
+        <!-- 업 갤러리 with its own icon and entry in the recent apps -->
+        <activity
+            android:name=".GalleryActivity"
+            android:exported="true"
+            android:icon="@mipmap/ic_gallery"
+            android:roundIcon="@mipmap/ic_gallery"
+            android:label="@string/gallery_name"
+            android:taskAffinity="com.upmera.gallery"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|locale|layoutDirection"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
         <!-- Download the barcode model when the app is installed -->
         <meta-data
             android:name="com.google.mlkit.vision.DEPENDENCIES"
