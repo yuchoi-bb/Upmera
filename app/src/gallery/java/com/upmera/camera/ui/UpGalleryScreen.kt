@@ -63,6 +63,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -112,7 +113,11 @@ class GalleryActions(
     private val library: MediaLibrary,
 ) {
     fun trash(items: List<GalleryItem>, on: Boolean) = confirm(library.trash(items.map { it.uri }, on)) {}
-    fun delete(items: List<GalleryItem>) = confirm(library.delete(items.map { it.uri })) {}
+    /** Android asks once per [MAX_AT_ONCE] photos; that question is the only one. */
+    fun delete(items: List<GalleryItem>) {
+        if (items.isEmpty()) return
+        confirm(library.delete(items.take(MAX_AT_ONCE).map { it.uri })) { delete(items.drop(MAX_AT_ONCE)) }
+    }
     fun favorite(items: List<GalleryItem>, on: Boolean) = confirm(library.favorite(items.map { it.uri }, on)) {}
     fun rename(item: GalleryItem, title: String) = confirm(library.write(listOf(item.uri))) {
         if (!withContext(Dispatchers.IO) { library.rename(item, title) }) toast("이름을 바꾸지 못했어요")
@@ -141,6 +146,10 @@ class GalleryActions(
     }
 
     fun toast(text: String) = Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
+
+    private companion object {
+        const val MAX_AT_ONCE = 2000
+    }
 
     private fun report(failed: Int, total: Int, done: String) =
         toast(if (failed == 0) "${total}개를 $done" else "${total - failed}개를 $done · ${failed}개는 실패")
@@ -281,6 +290,15 @@ fun UpGalleryScreen(onClose: () -> Unit, onCamera: () -> Unit, openCleanup: Int 
             UpdateBanner(updater)
             if (!fullAccess) AccessHint()
 
+            if (tab == GalleryTab.TRASH && trashed.isNotEmpty() && selected.isEmpty()) {
+                Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("${trashed.size}개 · ${GalleryText.size(trashed.sumOf { it.bytes })}", color = Color.White, fontWeight = FontWeight.SemiBold)
+                        Text("남은 날이 지나면 완전히 삭제돼요", color = Faint, fontSize = 12.sp)
+                    }
+                    OutlinedButton(onClick = { actions.delete(trashed) }) { Text("휴지통 비우기") }
+                }
+            }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 if (tab == GalleryTab.ALBUMS && album == null) {
                     AlbumGrid(remember(items) { library.albums(items) }, albumsGrid) { album = it.id }
@@ -296,7 +314,7 @@ fun UpGalleryScreen(onClose: () -> Unit, onCamera: () -> Unit, openCleanup: Int 
                     )
                 } else {
                     PhotoGrid(
-                        shown, columns, selected,
+                        shown, columns, selected, inTrash = tab == GalleryTab.TRASH,
                         state = if (tab == GalleryTab.PHOTOS && search == null) photosGrid else remember(tab, album, search) { LazyGridState() },
                         onOpen = { viewing = it.uri },
                         onSelect = { picked -> selected = if (picked.all { it in selected }) selected - picked.toSet() else selected + picked },
@@ -395,12 +413,15 @@ private fun PhotoGrid(
     items: List<GalleryItem>,
     columns: Int,
     selected: Set<Uri>,
+    inTrash: Boolean,
     state: LazyGridState,
     onOpen: (GalleryItem) -> Unit,
     onSelect: (List<Uri>) -> Unit,
     onSelection: (Set<Uri>) -> Unit,
 ) {
-    val days = remember(items) { items.groupBy { it.day }.toList() }
+    val days = remember(items, inTrash) {
+        items.groupBy { if (inTrash) GalleryText.left(it.expiresAt) else GalleryText.day(it.day) }.toList()
+    }
     // In the order shown, which is by day.
     val uris = remember(days) { days.flatMap { (_, list) -> list.map { it.uri } } }
     val keys = remember(uris) { uris.map { it.toString() } }
@@ -414,15 +435,15 @@ private fun PhotoGrid(
         days.forEach { (day, list) ->
             item(key = "day $day", span = { GridItemSpan(maxLineSpan) }, contentType = "day") {
                 Row(Modifier.padding(start = 12.dp, top = 14.dp, bottom = 6.dp, end = 12.dp)) {
-                    Text(GalleryText.day(day), color = Color.White, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    Text(day, color = Color.White, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                     if (selected.isNotEmpty()) {
-                        Text("이 날 모두", color = Accent, fontSize = 13.sp, modifier = Modifier.clickable { onSelect(list.map { it.uri }) })
+                        Text(if (inTrash) "모두" else "이 날 모두", color = Accent, fontSize = 13.sp, modifier = Modifier.clickable { onSelect(list.map { it.uri }) })
                     }
                 }
             }
             items(list, key = { it.uri.toString() }, contentType = { "photo" }) { item ->
                 Thumbnail(
-                    item, selecting = selected.isNotEmpty(), checked = item.uri in selected,
+                    item, inTrash, selecting = selected.isNotEmpty(), checked = item.uri in selected,
                     onClick = { if (selected.isNotEmpty()) onSelect(listOf(item.uri)) else onOpen(item) },
                     onLongClick = { onSelect(listOf(item.uri)) },
                 )
@@ -509,7 +530,7 @@ internal fun BackButton(onClick: () -> Unit) {
 }
 
 @Composable
-private fun Thumbnail(item: GalleryItem, selecting: Boolean, checked: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
+private fun Thumbnail(item: GalleryItem, inTrash: Boolean, selecting: Boolean, checked: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
     // Holding is handled by the whole grid (see dragSelect); this is for screen readers.
     Box(Modifier.aspectRatio(1f).clickable(onClick = onClick).semantics { onLongClick("선택") { onLongClick(); true } }) {
         ThumbnailImage(item, Modifier.fillMaxSize())
@@ -520,7 +541,13 @@ private fun Thumbnail(item: GalleryItem, selecting: Boolean, checked: Boolean, o
                 Text(GalleryText.duration(item.durationMs), color = Color.White, fontSize = 11.sp)
             }
         }
-        if (item.favorite) {
+        if (inTrash) {
+            Text(
+                "${GalleryText.daysLeft(item.expiresAt)}일", color = Color.White, fontSize = 11.sp,
+                modifier = Modifier.align(Alignment.BottomEnd).padding(3.dp)
+                    .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(50)).padding(horizontal = 6.dp, vertical = 1.dp),
+            )
+        } else if (item.favorite) {
             Icon(
                 Icons.Filled.Favorite, contentDescription = "즐겨찾기", tint = Color.White,
                 modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp).size(14.dp),

@@ -32,6 +32,15 @@ class GalleryTextTest {
     }
 
     @Test
+    fun daysLeftInTheTrash() {
+        val day = 86_400_000L
+        assertEquals("30일 남음", GalleryText.left(30 * day, 0))
+        assertEquals("12일 남음", GalleryText.left(12 * day, 1))
+        assertEquals("1일 남음", GalleryText.left(day, day / 2))
+        assertEquals("곧 삭제돼요", GalleryText.left(day, day + 5))
+    }
+
+    @Test
     fun sizesAndDurations() {
         assertEquals("3.2MB", GalleryText.size(3_200_000))
         assertEquals("1:05", GalleryText.duration(65_000))

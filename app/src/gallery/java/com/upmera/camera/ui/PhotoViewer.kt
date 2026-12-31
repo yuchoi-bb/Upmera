@@ -263,7 +263,7 @@ private fun ViewerTopBar(item: GalleryItem, inTrash: Boolean, onClose: () -> Uni
         BackButton(onClose)
         Column(Modifier.weight(1f)) {
             Text(GalleryText.time(item.takenAt), color = Color.White, fontSize = 14.sp, maxLines = 1)
-            Text(item.album, color = Faint, fontSize = 12.sp, maxLines = 1)
+            Text(if (inTrash) GalleryText.left(item.expiresAt) else item.album, color = Faint, fontSize = 12.sp, maxLines = 1)
         }
         if (!inTrash) {
             IconButton(onClick = onFavorite) {

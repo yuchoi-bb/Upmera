@@ -323,6 +323,28 @@ class ScreensTest {
         waitForText("날짜 골라 조사")
     }
 
+    @Test
+    fun trashShowsDaysLeftAndCanBeEmptied() {
+        val library = MediaLibrary(rule.activity)
+        assertEquals(0, library.copy(listOf(GalleryItem(file("t.jpg", scene()), "image/jpeg", false, "t.jpg")), "Pictures/UpmeraTrash/"))
+        val mine = library.load().first { it.folder == "Pictures/UpmeraTrash/" }
+        try {
+            // An app may move its own photos to the trash without asking.
+            rule.activity.contentResolver.update(mine.uri, android.content.ContentValues().apply { put("is_trashed", 1) }, null, null)
+            val gone = library.load(trash = true).first { it.uri == mine.uri }
+            assertTrue("${gone.expiresAt}", com.upmera.camera.gallery.GalleryText.daysLeft(gone.expiresAt) in 29..31)
+            rule.setContent { UpmeraTheme { com.upmera.camera.ui.UpGalleryScreen({}, {}) } }
+            waitForText("즐겨찾기")
+            rule.onNodeWithText("휴지통").performClick()
+            waitForText("휴지통 비우기")
+            waitForText("일 남음")
+            Thread.sleep(2_000)
+            shot("trash")
+        } finally {
+            rule.activity.contentResolver.delete(mine.uri, null, null)
+        }
+    }
+
     /** Hold one photo and slide over the next ones, then tap one off and slide back. */
     @Test
     fun holdingAndSlidingSelectsMany() {

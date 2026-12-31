@@ -1,5 +1,5 @@
 {
-  "version": "0.13.5",
+  "version": "0.13.6",
   "apk": "releases/UpmeraGallery.apk",
-  "notes": "정리할 때 버린 사진이 뒤로 가도 다시 나오지 않게 수정"
+  "notes": "휴지통 비우기 버튼, 사진마다 남은 날짜 표시"
 }

@@ -33,6 +33,8 @@ data class GalleryItem(
     val height: Int = 0,
     val durationMs: Long = 0,
     val favorite: Boolean = false,
+    /** In the trash: when Android deletes it for good, in ms. */
+    val expiresAt: Long = 0,
 ) {
     val day: LocalDate get() = Instant.ofEpochMilli(takenAt).atZone(ZoneId.systemDefault()).toLocalDate()
 }
@@ -61,6 +63,15 @@ object GalleryText {
         modifiedSec in 1 until addedSec -> modifiedSec * 1000
         else -> addedSec * 1000
     }
+
+    /** Started days until [expiresAt]; the trash keeps photos for 30 days. */
+    fun daysLeft(expiresAt: Long, now: Long = System.currentTimeMillis()): Int {
+        val day = 24 * 60 * 60 * 1000L
+        return ((expiresAt - now + day - 1) / day).toInt().coerceAtLeast(0)
+    }
+
+    fun left(expiresAt: Long, now: Long = System.currentTimeMillis()): String =
+        daysLeft(expiresAt, now).let { if (it == 0) "곧 삭제돼요" else "${it}일 남음" }
 
     fun size(bytes: Long): String =
         if (bytes >= 1_000_000) String.format(Locale.US, "%.1fMB", bytes / 1e6) else "${bytes / 1000}KB"
@@ -95,7 +106,7 @@ class MediaLibrary(private val context: Context) {
             MediaStore.MediaColumns.BUCKET_ID, MediaStore.MediaColumns.RELATIVE_PATH, MediaStore.MediaColumns.SIZE,
             MediaStore.MediaColumns.WIDTH, MediaStore.MediaColumns.HEIGHT, MediaStore.MediaColumns.DURATION,
             MediaStore.MediaColumns.DATE_MODIFIED,
-        ) + if (modern) listOf(MediaStore.MediaColumns.IS_FAVORITE) else emptyList()
+        ) + if (modern) listOf(MediaStore.MediaColumns.IS_FAVORITE, MediaStore.MediaColumns.DATE_EXPIRES) else emptyList()
         val query = Bundle().apply {
             putString(ContentResolver.QUERY_ARG_SQL_SELECTION, "$type IN ($image, $video)")
             if (trash) putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_ONLY)
@@ -122,12 +133,14 @@ class MediaLibrary(private val context: Context) {
                             height = c.getInt(11),
                             durationMs = c.getLong(12),
                             favorite = modern && c.getInt(14) == 1,
+                            expiresAt = if (trash) c.getLong(15) * 1000 else 0,
                         ),
                     )
                 }
             }
         } ?: emptyList()
-        return items.sortedByDescending { it.takenAt }
+        // In the trash, what goes first comes first.
+        return if (trash) items.sortedBy { it.expiresAt } else items.sortedByDescending { it.takenAt }
     }
 
     fun albums(items: List<GalleryItem>): List<Album> = items.groupBy { it.albumId }
