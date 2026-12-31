@@ -184,6 +184,105 @@ class ScreensTest {
         assertNotNull(rule.onNodeWithText("닫기"))
     }
 
+    @Test
+    fun faceVideoFileIsPlayable() {
+        val out = File(rule.activity.cacheDir, "v.mp4")
+        com.upmera.camera.video.Mp4Writer(out, 160, 96, 30).use { w ->
+            for (c in listOf(Color.RED, Color.GREEN, Color.BLUE)) {
+                w.add(Bitmap.createBitmap(160, 96, Bitmap.Config.ARGB_8888).also { it.eraseColor(c) }, repeat = 10)
+            }
+            w.finish()
+        }
+        val r = android.media.MediaMetadataRetriever().apply { setDataSource(out.path) }
+        val ms = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)!!.toLong()
+        assertTrue("$ms", ms in 900L..1100L)
+        for ((at, want) in listOf(100_000L to Color.RED, 500_000L to Color.GREEN, 850_000L to Color.BLUE)) {
+            val got = r.getFrameAtTime(at, android.media.MediaMetadataRetriever.OPTION_CLOSEST)!!.getPixel(80, 48)
+            for (c in listOf<(Int) -> Int>(Color::red, Color::green, Color::blue)) {
+                assertTrue("$at ${Integer.toHexString(got)}", kotlin.math.abs(c(got) - c(want)) < 50)
+            }
+        }
+    }
+
+    @Test
+    fun videoFramePutsTheEyesInPlace() {
+        // Blue dots where the eyes and mouth corners are, on a turned face.
+        val photo = scene(ball = false)
+        val face = floatArrayOf(300f, 220f, 400f, 180f, 340f, 330f, 420f, 300f)
+        Canvas(photo).apply { for (i in 0 until 8 step 2) drawCircle(face[i], face[i + 1], 12f, Paint().apply { color = Color.WHITE }) }
+        val out = com.upmera.camera.video.FaceVideo(rule.activity).render(photo, face, "2026. 12. 31.")
+        val t = com.upmera.camera.video.FaceVideoMath.TARGET
+        for (i in 0 until 4 step 2) assertTrue(Color.red(out.getPixel(t[i].toInt(), t[i + 1].toInt())) > 200)
+        assertEquals(255, Color.alpha(out.getPixel(0, 0)))
+    }
+
+    @Test
+    fun blurKeepsTheSubjectAndMosaicHidesDetail() {
+        val photo = scene()
+        val mask = FloatArray(800 * 600) { if (it % 800 in 340..460 && it / 800 in 240..360) 1f else 0f }
+        val blurred = com.upmera.camera.edit.BackgroundBlur.blend(photo, photo, mask, 20)
+        assertEquals(Color.RED, blurred.getPixel(400, 300))
+        assertTrue("blue ball is blurred", Color.blue(blurred.getPixel(60, 60)) < 250)
+
+        val stripes = Bitmap.createBitmap(900, 900, Bitmap.Config.ARGB_8888)
+        for (x in 0 until 900) for (y in 0 until 900) stripes.setPixel(x, y, if (x / 3 % 2 == 0) Color.BLACK else Color.WHITE)
+        val marked = com.upmera.camera.edit.Markup(stripes).render(
+            listOf(
+                com.upmera.camera.edit.Mark.MosaicArea(android.graphics.RectF(200f, 200f, 500f, 500f)),
+                com.upmera.camera.edit.Mark.Words("안녕", 700f, 700f, 120f, Color.RED),
+            ),
+        )
+        val inside = (300 until 400).map { Color.red(marked.getPixel(it, 350)) }
+        assertTrue("$inside", inside.max() - inside.min() < 60)
+        assertEquals(stripes.getPixel(100, 100), marked.getPixel(100, 100))
+        assertTrue("text drawn", (600 until 800).any { marked.getPixel(it, 700) == Color.RED })
+    }
+
+    @Test
+    fun markupScreen() {
+        val uri = file("scene.jpg", scene())
+        rule.setContent { UpmeraTheme { EditorScreen(uri, {}, {}) } }
+        rule.waitUntil(180_000) { runCatching { rule.onNodeWithText("선명하게").assertIsEnabled() }.isSuccess }
+        rule.onNodeWithText("글씨·모자이크").performScrollTo().performClick()
+        waitForText("한 손가락으로")
+        fun drag() = rule.onRoot().performTouchInput {
+            down(center); moveBy(androidx.compose.ui.geometry.Offset(80f, 0f)); moveBy(androidx.compose.ui.geometry.Offset(80f, 60f)); up()
+        }
+        drag()
+        rule.onNodeWithText("모자이크").performClick()
+        rule.onRoot().performTouchInput { down(center - androidx.compose.ui.geometry.Offset(0f, 250f)); moveBy(androidx.compose.ui.geometry.Offset(60f, 10f)); up() }
+        shot("markup")
+        rule.onNodeWithText("적용").performClick()
+        rule.waitUntil(180_000) { rule.onAllNodes(hasText("적용")).fetchSemanticsNodes().isEmpty() }
+        rule.onNodeWithText("저장").assertIsEnabled()
+        // No Play services here: the tool must say so instead of crashing.
+        rule.onNodeWithText("배경 흐리게").performScrollTo().performClick()
+        rule.waitUntil(180_000) { rule.onAllNodes(hasText("못했어요", substring = true)).fetchSemanticsNodes().isNotEmpty() || rule.onAllNodes(hasText("받는 중", substring = true)).fetchSemanticsNodes().isNotEmpty() }
+        shot("blur")
+    }
+
+    @Test
+    fun faceVideoAndCleanupScreens() {
+        val now = 1_798_000_000_000
+        val items = (0..3).map {
+            GalleryItem(file("c$it.jpg", scene()), "image/jpeg", false, "c$it.jpg", now - it * 1_000L, "앨범", bytes = 2_000_000)
+        }
+        val video = androidx.compose.runtime.mutableStateOf(true)
+        rule.setContent {
+            UpmeraTheme {
+                if (video.value) com.upmera.camera.ui.FaceVideoScreen(items, picked = true, {}, {})
+                else com.upmera.camera.ui.CleanupScreen(items, {}, {})
+            }
+        }
+        waitForText("사진 4장")
+        shot("facevideo")
+        rule.onNodeWithText("영상 만들기").performScrollTo().performClick()
+        waitForText("못했어요") // no Play services here
+        video.value = false
+        // Thumbnails of plain files can't be loaded, so nothing is similar.
+        waitForText("비슷한 사진이 없어요")
+    }
+
     /** Uses the real photo storage; needs the photo permission (adb install -g). */
     @Test
     fun galleryShowsAlbumsAndChangesFiles() {

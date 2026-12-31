@@ -63,7 +63,7 @@
         <!-- Download the barcode model when the app is installed -->
         <meta-data
             android:name="com.google.mlkit.vision.DEPENDENCIES"
-            android:value="barcode,face" />
+            android:value="barcode,face,subject_segment,ocr_korean" />
 
         <receiver
             android:name=".update.InstallResultReceiver"

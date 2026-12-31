@@ -28,8 +28,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.AutoFixHigh
+import androidx.compose.material.icons.filled.BlurOn
 import androidx.compose.material.icons.filled.Crop
 import androidx.compose.material.icons.filled.Deblur
+import androidx.compose.material.icons.filled.Draw
 import androidx.compose.material.icons.filled.FilterVintage
 import androidx.compose.material.icons.filled.HighQuality
 import androidx.compose.material.icons.filled.Tune
@@ -91,7 +93,7 @@ import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-private enum class Tool { ERASE, SHARPEN, CROP, ADJUST, FILTER }
+private enum class Tool { ERASE, SHARPEN, CROP, ADJUST, FILTER, BLUR, MARKUP }
 
 /** How many earlier versions are kept for undo (each up to ~50 MB). */
 private const val MAX_UNDO = 3
@@ -223,6 +225,8 @@ fun EditorScreen(uri: Uri, onClose: () -> Unit, onSaved: (Uri) -> Unit) {
                 ActionButton(Icons.Filled.Crop, "자르기·회전", enabled = ready) { tool = Tool.CROP }
                 ActionButton(Icons.Filled.Tune, "밝기·색", enabled = ready) { tool = Tool.ADJUST }
                 ActionButton(Icons.Filled.FilterVintage, "필터", enabled = ready) { tool = Tool.FILTER }
+                ActionButton(Icons.Filled.BlurOn, "배경 흐리게", enabled = ready) { tool = Tool.BLUR }
+                ActionButton(Icons.Filled.Draw, "글씨·모자이크", enabled = ready) { tool = Tool.MARKUP }
             }
         }
     }
@@ -234,6 +238,8 @@ fun EditorScreen(uri: Uri, onClose: () -> Unit, onSaved: (Uri) -> Unit) {
         Tool.CROP -> CropTool(current, onClose = { tool = null }, onDone = ::commit)
         Tool.ADJUST -> AdjustTool(current, onClose = { tool = null }, onDone = ::commit)
         Tool.FILTER -> FilterTool(current, onClose = { tool = null }, onDone = ::commit)
+        Tool.BLUR -> BlurTool(current, onClose = { tool = null }, onDone = ::commit)
+        Tool.MARKUP -> MarkupTool(current, onClose = { tool = null }, onDone = ::commit)
         null -> Unit
     }
 
@@ -270,9 +276,8 @@ internal fun Busy(text: String, onCancel: (() -> Unit)? = null) {
 
 /** Common frame of a tool: picture on top, controls below, cancel and apply in the title bar. */
 @Composable
-private fun ToolFrame(
+internal fun ToolFrame(
     title: String,
-    photo: Bitmap,
     canApply: Boolean,
     edit: () -> Bitmap,
     onClose: () -> Unit,
@@ -324,7 +329,7 @@ private fun SharpenTool(photo: Bitmap, onClose: () -> Unit, onDone: (Bitmap) -> 
         preview = withContext(Dispatchers.Default) { PhotoOps.sharpened(small, amount) }
     }
     ToolFrame(
-        "선명하게", photo, amount > 0f, edit = { PhotoOps.sharpened(photo, amount) }, onClose, onDone,
+        "선명하게", amount > 0f, edit = { PhotoOps.sharpened(photo, amount) }, onClose, onDone,
         picture = { Image(preview.asImageBitmap(), null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize()) },
         controls = { LabeledSlider("세기", amount, 0f..2f, { "${(it * 50).roundToInt()}" }) { amount = it } },
     )
@@ -336,7 +341,7 @@ private fun AdjustTool(photo: Bitmap, onClose: () -> Unit, onDone: (Bitmap) -> U
     val matrix = ColorMath.of(a)
     val percent = { v: Float -> "${(v * 100).roundToInt()}" }
     ToolFrame(
-        "밝기·색", photo, a != Adjust(), edit = { PhotoOps.colored(photo, matrix) }, onClose, onDone,
+        "밝기·색", a != Adjust(), edit = { PhotoOps.colored(photo, matrix) }, onClose, onDone,
         picture = { Tinted(photo, matrix, Modifier.fillMaxSize()) },
         controls = {
             LabeledSlider("밝기", a.brightness, -1f..1f, percent) { a = a.copy(brightness = it) }
@@ -352,7 +357,7 @@ private fun FilterTool(photo: Bitmap, onClose: () -> Unit, onDone: (Bitmap) -> U
     var filter by remember { mutableStateOf(PhotoFilter.NONE) }
     val small = remember(photo) { PhotoOps.small(photo, 200) }
     ToolFrame(
-        "필터", photo, filter != PhotoFilter.NONE, edit = { PhotoOps.colored(photo, filter.matrix) }, onClose, onDone,
+        "필터", filter != PhotoFilter.NONE, edit = { PhotoOps.colored(photo, filter.matrix) }, onClose, onDone,
         picture = { Tinted(photo, filter.matrix, Modifier.fillMaxSize()) },
         controls = {
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -374,7 +379,7 @@ private fun Tinted(photo: Bitmap, matrix: FloatArray, modifier: Modifier, scale:
 }
 
 @Composable
-private fun LabeledSlider(label: String, value: Float, range: ClosedFloatingPointRange<Float>, text: (Float) -> String, onChange: (Float) -> Unit) {
+internal fun LabeledSlider(label: String, value: Float, range: ClosedFloatingPointRange<Float>, text: (Float) -> String, onChange: (Float) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(label, color = Faint, fontSize = 13.sp, modifier = Modifier.width(48.dp))
         Slider(value, onChange, valueRange = range, modifier = Modifier.weight(1f))
@@ -411,7 +416,7 @@ private fun CropTool(photo: Bitmap, onClose: () -> Unit, onDone: (Bitmap) -> Uni
 
     val full = crop == CropMath.centered(w, h, null)
     ToolFrame(
-        "자르기·회전", photo, !turning && (work !== photo || degrees != 0f || !full),
+        "자르기·회전", !turning && (work !== photo || degrees != 0f || !full),
         edit = { if (degrees == 0f && full) work else PhotoOps.cropped(work, crop, degrees) }, onClose, onDone,
         picture = { CropArea(work, degrees, crop, shape.second) { crop = it } },
         controls = {

@@ -36,6 +36,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,6 +52,7 @@ import androidx.compose.ui.graphics.asComposePath
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.platform.LocalContext
@@ -222,7 +224,17 @@ fun EraserScreen(source: Bitmap, onClose: () -> Unit, onDone: (Bitmap) -> Unit) 
 
 /** One finger paints, two fingers zoom and move. */
 @Composable
-private fun PaintArea(photo: Bitmap, strokes: List<Stroke>, brushDp: Float, enabled: Boolean, onStroke: (Stroke) -> Unit) {
+internal fun PaintArea(
+    photo: Bitmap,
+    strokes: List<Stroke>,
+    brushDp: Float,
+    enabled: Boolean,
+    marker: Color = Marker,
+    /** Draws more on top of the photo, in photo pixels. */
+    overlay: ((android.graphics.Canvas) -> Unit)? = null,
+    onStroke: (Stroke) -> Unit,
+) {
+    val report by rememberUpdatedState(onStroke)
     var zoom by remember { mutableFloatStateOf(1f) }
     var pan by remember { mutableStateOf(Offset.Zero) }
     var drawing by remember { mutableStateOf<Stroke?>(null) }
@@ -278,7 +290,7 @@ private fun PaintArea(photo: Bitmap, strokes: List<Stroke>, brushDp: Float, enab
                     if (pressed == 0) break
                 }
                 drawing = null
-                if (!zooming) onStroke(Stroke(points.toList(), width))
+                if (!zooming) report(Stroke(points.toList(), width))
             }
         },
     ) {
@@ -289,15 +301,16 @@ private fun PaintArea(photo: Bitmap, strokes: List<Stroke>, brushDp: Float, enab
                 image, IntOffset.Zero, IntSize(photo.width, photo.height),
                 filterQuality = FilterQuality.Medium,
             )
+            overlay?.let { draw -> drawIntoCanvas { draw(it.nativeCanvas) } }
             // One layer, so overlapping strokes don't get darker.
             drawIntoCanvas { canvas ->
                 canvas.saveLayer(
                     androidx.compose.ui.geometry.Rect(Offset.Zero, Size(photo.width.toFloat(), photo.height.toFloat())),
-                    Paint().apply { alpha = Marker.alpha },
+                    Paint().apply { alpha = marker.alpha },
                 )
                 (strokes + listOfNotNull(drawing)).forEach {
                     drawPath(
-                        it.toPath().asComposePath(), Marker.copy(alpha = 1f),
+                        it.toPath().asComposePath(), marker.copy(alpha = 1f),
                         style = DrawStroke(it.width, cap = StrokeCap.Round, join = StrokeJoin.Round),
                     )
                 }

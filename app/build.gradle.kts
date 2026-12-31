@@ -109,6 +109,9 @@ dependencies {
     // Document scanner and barcode reading (ML Kit via Google Play services)
     implementation("com.google.android.gms:play-services-mlkit-document-scanner:16.0.0-beta1")
     implementation("com.google.android.gms:play-services-mlkit-barcode-scanning:18.3.1")
+    // Editor: background blur; gallery: copying text from photos
+    implementation("com.google.android.gms:play-services-mlkit-subject-segmentation:16.0.0-beta1")
+    implementation("com.google.android.gms:play-services-mlkit-text-recognition-korean:16.0.1")
 
     // Face record: face detection (ML Kit), face embedding (LiteRT), Google Photos upload
     implementation("com.google.android.gms:play-services-mlkit-face-detection:17.1.0")

@@ -53,12 +53,16 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.RestoreFromTrash
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
@@ -87,6 +91,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.upmera.camera.face.FaceRecord
 import com.upmera.camera.gallery.Album
 import com.upmera.camera.gallery.GalleryItem
 import com.upmera.camera.gallery.GalleryText
@@ -158,6 +163,9 @@ fun UpGalleryScreen(onClose: () -> Unit, onCamera: () -> Unit) {
     var selected by remember { mutableStateOf<Set<Uri>>(emptySet()) }
     var viewing by remember { mutableStateOf<Uri?>(null) }
     var columns by remember { mutableIntStateOf(4) }
+    var faceVideo by remember { mutableStateOf<List<GalleryItem>?>(null) }
+    var cleaning by remember { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
     var pickAlbum by remember { mutableStateOf(false) }
     val photosGrid = rememberLazyGridState()
     val albumsGrid = rememberLazyGridState()
@@ -250,6 +258,17 @@ fun UpGalleryScreen(onClose: () -> Unit, onCamera: () -> Unit) {
                         }
                     }
                     IconButton(onClick = onCamera) { Icon(Icons.Filled.PhotoCamera, "카메라", tint = Color.White) }
+                    Box {
+                        IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "더보기", tint = Color.White) }
+                        DropdownMenu(menu, onDismissRequest = { menu = false }) {
+                            DropdownMenuItem(text = { Text("얼굴 변화 영상 만들기") }, onClick = {
+                                menu = false
+                                val folder = FaceRecord.relativePath(context)
+                                faceVideo = items.filter { it.folder == folder }
+                            })
+                            DropdownMenuItem(text = { Text("비슷한 사진 정리") }, onClick = { menu = false; cleaning = true })
+                        }
+                    }
                 }
             }
             if (!fullAccess) AccessHint()
@@ -287,6 +306,7 @@ fun UpGalleryScreen(onClose: () -> Unit, onCamera: () -> Unit) {
                         val on = !chosen.all { it.favorite }
                         ActionButton(Icons.Filled.Favorite, if (on) "즐겨찾기" else "해제") { actions.favorite(chosen, on) }
                         ActionButton(Icons.AutoMirrored.Filled.DriveFileMove, "이동·복사") { pickAlbum = true }
+                        ActionButton(Icons.Filled.Movie, "얼굴 영상", enabled = chosen.count { !it.video } > 1) { faceVideo = chosen }
                         ActionButton(Icons.Filled.Delete, "휴지통") { actions.trash(chosen, true) }
                     }
                 }
@@ -315,6 +335,15 @@ fun UpGalleryScreen(onClose: () -> Unit, onCamera: () -> Unit) {
                 pickAlbum = false
                 if (copy) scope.launch { actions.copy(chosen, folder); selected = emptySet(); reload++ } else actions.move(chosen, folder)
             },
+        )
+    }
+
+    if (cleaning) CleanupScreen(items, onTrash = { actions.trash(it, true) }, onClose = { cleaning = false })
+    faceVideo?.let { list ->
+        FaceVideoScreen(
+            list, picked = selected.isNotEmpty(),
+            onClose = { faceVideo = null; selected = emptySet() },
+            onMade = { reload++ },
         )
     }
 

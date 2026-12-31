@@ -109,6 +109,7 @@ internal fun PhotoViewer(
     var playing by remember { mutableStateOf<GalleryItem?>(null) }
     var info by remember { mutableStateOf<GalleryItem?>(null) }
     var renaming by remember { mutableStateOf<GalleryItem?>(null) }
+    var reading by remember { mutableStateOf<GalleryItem?>(null) }
     var moving by remember { mutableStateOf<GalleryItem?>(null) }
 
     BackHandler { if (slideshow) { slideshow = false; controls = true } else onClose() }
@@ -161,6 +162,7 @@ internal fun PhotoViewer(
                         ViewerMenu.SLIDESHOW -> slideshow = true
                         ViewerMenu.RENAME -> renaming = item
                         ViewerMenu.MOVE -> moving = item
+                        ViewerMenu.TEXT -> reading = item
                         ViewerMenu.WALLPAPER -> open(
                             Intent(Intent.ACTION_ATTACH_DATA).setDataAndType(item.uri, item.mime).putExtra("mimeType", item.mime), context, actions,
                         )
@@ -224,6 +226,7 @@ internal fun PhotoViewer(
             if (copy) scope.launch { actions.copy(listOf(target), folder); onChanged() } else actions.move(listOf(target), folder)
         }
     }
+    reading?.let { PhotoTextDialog(it) { reading = null } }
     playing?.let { VideoPlayer(it.uri) { playing = null } }
     editing?.let { target ->
         EditorScreen(
@@ -247,7 +250,7 @@ private fun open(intent: Intent, context: android.content.Context, actions: Gall
 
 private enum class ViewerMenu(val label: String, val photoOnly: Boolean = false) {
     INFO("상세 정보"), SLIDESHOW("슬라이드쇼"), RENAME("이름 변경"), MOVE("앨범으로 이동·복사"),
-    WALLPAPER("배경화면으로 설정", photoOnly = true), OPEN_WITH("다른 앱으로 열기"),
+    TEXT("글자 복사", photoOnly = true), WALLPAPER("배경화면으로 설정", photoOnly = true), OPEN_WITH("다른 앱으로 열기"),
 }
 
 @Composable

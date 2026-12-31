@@ -22,7 +22,7 @@ import kotlinx.coroutines.withContext
 class FaceRecord(context: Context) {
 
     private val appContext = context.applicationContext
-    private val prefs = appContext.getSharedPreferences("face_record", Context.MODE_PRIVATE)
+    private val prefs = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     private val engine by lazy { FaceEngine(appContext) }
     private val mutex = Mutex()
 
@@ -198,7 +198,13 @@ class FaceRecord(context: Context) {
         private const val KEY_PITCH = "pose_pitch"
         private const val KEY_LEVEL = "level"
         private const val KEY_MIN_SIZE = "min_size"
+        private const val PREFS = "face_record"
         private const val KEY_FOLDER = "folder"
+
+        /** The face folder without setting up recognition, e.g. for the gallery. */
+        fun relativePath(context: Context): String =
+            "Pictures/" + (context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_FOLDER, null) ?: DEFAULT_FOLDER) + "/"
+
         const val DEFAULT_FOLDER = "Upmera 얼굴"
     }
 }
