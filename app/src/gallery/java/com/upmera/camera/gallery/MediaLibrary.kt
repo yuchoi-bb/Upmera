@@ -51,6 +51,17 @@ object GalleryText {
     fun time(ms: Long): String =
         Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("yyyy년 M월 d일 (E) a h:mm", Locale.KOREAN))
 
+    /**
+     * When a photo was taken, in ms. Android often doesn't know for photos copied from an
+     * older phone; then the file's own date is closer than the day it was copied.
+     * [addedSec] and [modifiedSec] are in seconds.
+     */
+    fun takenAt(takenMs: Long, addedSec: Long, modifiedSec: Long): Long = when {
+        takenMs > 0 -> takenMs
+        modifiedSec in 1 until addedSec -> modifiedSec * 1000
+        else -> addedSec * 1000
+    }
+
     fun size(bytes: Long): String =
         if (bytes >= 1_000_000) String.format(Locale.US, "%.1fMB", bytes / 1e6) else "${bytes / 1000}KB"
 
@@ -83,6 +94,7 @@ class MediaLibrary(private val context: Context) {
             MediaStore.MediaColumns.DATE_TAKEN, MediaStore.MediaColumns.DATE_ADDED, MediaStore.MediaColumns.BUCKET_DISPLAY_NAME,
             MediaStore.MediaColumns.BUCKET_ID, MediaStore.MediaColumns.RELATIVE_PATH, MediaStore.MediaColumns.SIZE,
             MediaStore.MediaColumns.WIDTH, MediaStore.MediaColumns.HEIGHT, MediaStore.MediaColumns.DURATION,
+            MediaStore.MediaColumns.DATE_MODIFIED,
         ) + if (modern) listOf(MediaStore.MediaColumns.IS_FAVORITE) else emptyList()
         val query = Bundle().apply {
             putString(ContentResolver.QUERY_ARG_SQL_SELECTION, "$type IN ($image, $video)")
@@ -101,7 +113,7 @@ class MediaLibrary(private val context: Context) {
                             mime = c.getString(2) ?: if (isVideo) "video/*" else "image/*",
                             video = isVideo,
                             name = c.getString(3) ?: "",
-                            takenAt = c.getLong(4).takeIf { it > 0 } ?: (c.getLong(5) * 1000),
+                            takenAt = GalleryText.takenAt(c.getLong(4), c.getLong(5), c.getLong(13)),
                             album = c.getString(6) ?: "내부 저장소",
                             albumId = c.getLong(7),
                             folder = c.getString(8) ?: "",
@@ -109,7 +121,7 @@ class MediaLibrary(private val context: Context) {
                             width = c.getInt(10),
                             height = c.getInt(11),
                             durationMs = c.getLong(12),
-                            favorite = modern && c.getInt(13) == 1,
+                            favorite = modern && c.getInt(14) == 1,
                         ),
                     )
                 }

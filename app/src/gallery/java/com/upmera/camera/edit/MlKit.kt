@@ -19,7 +19,7 @@ import java.io.IOException
 import java.util.concurrent.ExecutionException
 
 /** A problem to show to the user as it is. */
-class RecognitionException(message: String) : IOException(message)
+class RecognitionException(message: String, val moduleMissing: Boolean = false) : IOException(message)
 
 /** What the editor and gallery ask ML Kit. Everything runs on the phone; all calls block. */
 object MlKit {
@@ -78,6 +78,7 @@ object MlKit {
         throw RecognitionException(
             if (code == MlKitException.UNAVAILABLE) "처음 쓸 때 필요한 인식 모듈을 받는 중이에요. 인터넷을 켜고 1~2분 뒤 다시 해 주세요"
             else "인식하지 못했어요 (${code ?: e.cause?.javaClass?.simpleName})",
+            moduleMissing = code == MlKitException.UNAVAILABLE,
         )
     }
 }

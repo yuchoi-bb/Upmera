@@ -44,6 +44,11 @@ internal class GalleryPrefs(context: Context) {
         get() = prefs.getInt("columns", 4).coerceIn(COLUMNS)
         set(v) = prefs.edit().putInt("columns", v).apply()
 
+    /** Look for similar photos only while charging. */
+    var cleanupCharging: Boolean
+        get() = prefs.getBoolean("cleanup_charging", false)
+        set(v) = prefs.edit().putBoolean("cleanup_charging", v).apply()
+
     /** Where the camera app puts face photos; it tells when it opens the gallery. */
     var faceFolder: String
         get() = prefs.getString("face_folder", null) ?: "Pictures/Upmera 얼굴/"

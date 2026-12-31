@@ -24,6 +24,14 @@ class GalleryTextTest {
     }
 
     @Test
+    fun photosCopiedFromAnOldPhoneKeepTheirDate() {
+        assertEquals(5_000L, GalleryText.takenAt(5_000, 900, 800))
+        assertEquals(300_000L, GalleryText.takenAt(0, 900, 300))
+        assertEquals(900_000L, GalleryText.takenAt(0, 900, 950))
+        assertEquals(900_000L, GalleryText.takenAt(0, 900, 0))
+    }
+
+    @Test
     fun sizesAndDurations() {
         assertEquals("3.2MB", GalleryText.size(3_200_000))
         assertEquals("1:05", GalleryText.duration(65_000))

@@ -124,6 +124,8 @@ dependencies {
     "cameraImplementation"("com.google.android.gms:play-services-auth:21.4.0")
     "cameraImplementation"("androidx.work:work-runtime-ktx:2.10.5")
 
+    // Gallery: looking for similar photos in the background
+    "galleryImplementation"("androidx.work:work-runtime-ktx:2.10.5")
     // Gallery: background blur, copying text from photos
     "galleryImplementation"("com.google.android.gms:play-services-mlkit-subject-segmentation:16.0.0-beta1")
     "galleryImplementation"("com.google.android.gms:play-services-mlkit-text-recognition-korean:16.0.1")

@@ -310,8 +310,77 @@ class ScreensTest {
         rule.onNodeWithText("영상 만들기").performScrollTo().performClick()
         waitForText("못했어요") // no Play services here
         video.value = false
-        // Thumbnails of plain files can't be loaded, so nothing is similar.
-        waitForText("비슷한 사진이 없어요")
+        waitForText("날짜 골라 조사")
+    }
+
+    /** The real background job: goes to a past day by itself, remembers it and ends. */
+    @Test
+    fun backgroundScanRemembersPastDaysAndStops() {
+        val store = com.upmera.camera.gallery.CleanupStore.get(rule.activity)
+        store.clear()
+        val library = MediaLibrary(rule.activity)
+        val day = java.time.LocalDate.now().minusDays(40)
+        val source = file("old.jpg", scene())
+        androidx.exifinterface.media.ExifInterface(File(source.path!!)).apply {
+            setAttribute("DateTimeOriginal", "%04d:%02d:%02d 12:00:00".format(day.year, day.monthValue, day.dayOfMonth))
+            setAttribute("OffsetTimeOriginal", "+00:00")
+            saveAttributes()
+        }
+        assertEquals(0, library.copy(listOf(GalleryItem(source, "image/jpeg", false, "old.jpg")), "Pictures/UpmeraOld/"))
+        val old = library.load().first { it.folder == "Pictures/UpmeraOld/" }
+        try {
+            assertEquals(day, old.day)
+            com.upmera.camera.gallery.CleanupScan.start(rule.activity, onlyCharging = false)
+            rule.waitUntil(90_000) { day in store.records.value }
+            assertTrue(java.time.LocalDate.now() !in store.records.value)
+            rule.waitUntil(30_000) {
+                androidx.work.WorkManager.getInstance(rule.activity).getWorkInfosForUniqueWork("similar-photos").get().all { it.state.isFinished }
+            }
+        } finally {
+            store.clear()
+            rule.activity.contentResolver.delete(old.uri, null, null)
+        }
+    }
+
+    /** Takes three alike photos and one other from the real storage through scan, store, ranking and screen. */
+    @Test
+    fun cleanupFindsAndRemembersADay() {
+        val store = com.upmera.camera.gallery.CleanupStore.get(rule.activity)
+        store.clear()
+        val library = MediaLibrary(rule.activity)
+        val stripes = scene().also { b -> Canvas(b).apply { for (x in 0 until 800 step 160) drawRect(x.toFloat(), 0f, x + 80f, 600f, Paint().apply { color = Color.WHITE }) } }
+        val shots = listOf(stripes, stripes, scene(ball = false), stripes)
+        val from = shots.mapIndexed { i, b -> GalleryItem(file("s$i.jpg", b), "image/jpeg", false, "s$i.jpg") }
+        assertEquals(0, library.copy(from, "Pictures/UpmeraSimilar/"))
+        val noon = java.time.LocalDate.now().minusDays(3).atTime(12, 0).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val mine = library.load().filter { it.folder == "Pictures/UpmeraSimilar/" }.sortedBy { it.name }
+            .mapIndexed { i, it -> it.copy(takenAt = noon + i * 2_000L, bytes = 1_000_000) }
+        try {
+            val groups = com.upmera.camera.gallery.SimilarPhotos.scanDay(rule.activity, mine, eyes = { null })
+            assertEquals(listOf(setOf("s0.jpg", "s1.jpg", "s3.jpg")), groups.map { g -> g.items.map { it.name }.toSet() })
+            val day = mine[0].day
+            val saved = com.upmera.camera.gallery.SavedGroup(groups[0].items.map { it.uri.toString() }, 1, listOf(null, null, "흐림"))
+            store.save(listOf(com.upmera.camera.gallery.DayRecord(day, 1L shl 40, listOf(saved), false)))
+            assertEquals(listOf(saved), com.upmera.camera.gallery.CleanupStore.decode(com.upmera.camera.gallery.CleanupStore.encode(listOf(saved))))
+
+            var trashed: List<GalleryItem> = emptyList()
+            rule.setContent { UpmeraTheme { com.upmera.camera.ui.CleanupScreen(mine, { trashed = it }, {}) } }
+            waitForText("조사를 마쳤어요") // the only past day is known, so nothing is left to do
+            waitForText("먼저 정리하면 좋은 날")
+            Thread.sleep(2_000)
+            shot("cleanup")
+            rule.onNodeWithText("비슷한 사진 1묶음", substring = true).performClick()
+            waitForText("추천")
+            Thread.sleep(2_000)
+            shot("cleanup_day")
+            rule.onNodeWithText("2장 휴지통으로", substring = true).performClick()
+            assertEquals(2, trashed.size)
+            rule.onNodeWithText("모두 남기기").performClick()
+            waitForText("정리할 비슷한 사진이 없어요")
+        } finally {
+            store.clear()
+            mine.forEach { rule.activity.contentResolver.delete(it.uri, null, null) }
+        }
     }
 
     /** Uses the real photo storage; needs the photo permission (adb install -g). */

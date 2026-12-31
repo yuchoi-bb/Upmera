@@ -10,12 +10,21 @@ class SimilarMathTest {
     private fun gray(v: Int) = (0xFF shl 24) or (v shl 16) or (v shl 8) or v
 
     @Test
-    fun groupsByTimeThenByPicture() {
-        val times = listOf(100_000L, 99_000L, 98_000L, 60_000L, 10_000L, 9_000L)
-        assertEquals(listOf(listOf(0, 1, 2), listOf(4, 5)), SimilarMath.runs(times))
-        val hashes = mapOf(0 to 0L, 1 to 1L, 2 to -1L, 4 to 5L, 5 to 5L)
-        assertEquals(listOf(listOf(0, 1)), SimilarMath.groups(listOf(0, 1, 2)) { hashes[it] })
-        assertEquals(emptyList<List<Int>>(), SimilarMath.groups(listOf(4, 5)) { if (it == 4) 5L else null })
+    fun groupsPhotosOfOneDay() {
+        val minute = 60_000L
+        val times = listOf(100 * minute, 100 * minute - 2_000, 95 * minute, 60 * minute, 10 * minute, 9 * minute)
+        assertEquals(listOf(0, 1, 2, 4, 5), SimilarMath.candidates(times)) // the fourth is alone
+        val tenBits = 0x3FFL
+        // 0 and 1: seconds apart, a little different. 2: five minutes later, the same picture as 1.
+        val hashes = mapOf(0 to 0L, 1 to tenBits, 2 to tenBits, 4 to 0L, 5 to tenBits)
+        assertEquals(listOf(listOf(0, 1, 2)), SimilarMath.groups(SimilarMath.candidates(times), times) { hashes[it] })
+        assertEquals(emptyList<List<Int>>(), SimilarMath.groups(listOf(4, 5), times) { if (it == 4) 5L else null })
+    }
+
+    @Test
+    fun anotherPictureInBetweenDoesNotSplitAGroup() {
+        val times = listOf(3_000L, 2_000L, 1_000L)
+        assertEquals(listOf(listOf(0, 2)), SimilarMath.groups(listOf(0, 1, 2), times) { if (it == 1) -1L else 0L })
     }
 
     @Test
@@ -24,7 +33,7 @@ class SimilarMathTest {
         val brighter = IntArray(72) { gray(it % 9 * 20 + 40) }
         val falling = IntArray(72) { gray(200 - it % 9 * 20) }
         assertEquals(SimilarMath.hash(rising), SimilarMath.hash(brighter))
-        assertFalse(SimilarMath.similar(SimilarMath.hash(rising), SimilarMath.hash(falling)))
+        assertFalse(SimilarMath.similar(SimilarMath.hash(rising), SimilarMath.hash(falling), 0))
     }
 
     @Test

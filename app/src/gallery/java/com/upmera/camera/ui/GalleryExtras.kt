@@ -6,41 +6,29 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -58,9 +46,6 @@ import androidx.compose.ui.unit.sp
 import com.upmera.camera.edit.MlKit
 import com.upmera.camera.edit.PhotoFiles
 import com.upmera.camera.gallery.GalleryItem
-import com.upmera.camera.gallery.GalleryText
-import com.upmera.camera.gallery.SimilarGroup
-import com.upmera.camera.gallery.SimilarPhotos
 import com.upmera.camera.video.FaceVideo
 import com.upmera.camera.video.FaceVideoMath
 import kotlinx.coroutines.CancellationException
@@ -71,7 +56,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-private fun ExtraScreen(title: String, onBack: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+internal fun ExtraScreen(title: String, onBack: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     BackHandler(onBack = onBack)
     Surface(Modifier.fillMaxSize(), color = GalleryBackground) {
         Column(Modifier.fillMaxSize().systemBarsPadding()) {
@@ -161,7 +146,7 @@ internal fun FaceVideoScreen(items: List<GalleryItem>, picked: Boolean, onClose:
 }
 
 @Composable
-private fun Toggle(label: String, on: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
+internal fun Toggle(label: String, on: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(label, color = Color.White, modifier = Modifier.weight(1f))
         Switch(on, onChange, enabled = enabled)
@@ -169,85 +154,11 @@ private fun Toggle(label: String, on: Boolean, enabled: Boolean, onChange: (Bool
 }
 
 @Composable
-private fun Working(text: String, onCancel: () -> Unit) {
+internal fun Working(text: String, onCancel: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         CircularProgressIndicator(Modifier.size(24.dp))
         Text(text, color = Color.White, modifier = Modifier.weight(1f).padding(start = 12.dp))
         TextButton(onClick = onCancel) { Text("취소") }
-    }
-}
-
-/** How many of the newest photos are looked through. */
-private const val CLEANUP_LIMIT = 2000
-
-/** Shows near-duplicates with the best one marked; the rest can go to the trash. */
-@Composable
-internal fun CleanupScreen(items: List<GalleryItem>, onTrash: (List<GalleryItem>) -> Unit, onClose: () -> Unit) {
-    val context = LocalContext.current
-    var progress by remember { mutableFloatStateOf(0f) }
-    var groups by remember { mutableStateOf<List<SimilarGroup>?>(null) }
-    var remove by remember { mutableStateOf<Set<Uri>>(emptySet()) }
-    val scanned = remember { items.filter { !it.video }.take(CLEANUP_LIMIT) }
-    LaunchedEffect(Unit) {
-        val found = withContext(Dispatchers.Default) { SimilarPhotos.find(context, scanned) { ensureActive(); progress = it } }
-        remove = found.flatMap { g -> g.items.filterIndexed { i, it -> i != g.best && !it.favorite }.map { it.uri } }.toSet()
-        groups = found
-    }
-    // Photos that were moved to the trash drop out of the list.
-    val present = remember(items) { items.map { it.uri }.toSet() }
-    val shown = groups?.map { g -> g to g.items.indices.filter { g.items[it].uri in present } }?.filter { it.second.size > 1 }
-
-    ExtraScreen("비슷한 사진 정리", onClose) {
-        if (shown == null) {
-            Column(Modifier.padding(16.dp)) {
-                Text("최근 사진 ${scanned.size}장에서 연달아 찍은 비슷한 사진을 찾고 있어요.", color = Faint)
-                Spacer(Modifier.height(16.dp))
-                Working("찾는 중… ${(progress * 100).toInt()}%", onClose)
-            }
-            return@ExtraScreen
-        }
-        if (shown.isEmpty()) {
-            Text("정리할 비슷한 사진이 없어요 👍", color = Color.White, modifier = Modifier.padding(24.dp))
-            return@ExtraScreen
-        }
-        Text(
-            "노란 테두리가 남기기를 추천하는 사진이에요. 체크한 사진만 휴지통으로 가요. 사진을 눌러 바꿀 수 있어요.",
-            color = Faint, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-        )
-        LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
-            items(shown, key = { it.first.items[0].uri.toString() }) { (g, indexes) ->
-                Text(GalleryText.time(g.items[0].takenAt), color = Color.White, fontSize = 13.sp, modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 6.dp))
-                Row(
-                    Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    indexes.forEach { i ->
-                        val item = g.items[i]
-                        val checked = item.uri in remove
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Box(
-                                Modifier.size(132.dp)
-                                    .then(if (i == g.best) Modifier.border(3.dp, Accent, RoundedCornerShape(4.dp)).padding(3.dp) else Modifier)
-                                    .clickable { remove = if (checked) remove - item.uri else remove + item.uri },
-                            ) {
-                                ThumbnailImage(item, Modifier.fillMaxSize())
-                                if (checked) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)))
-                                Icon(
-                                    Icons.Filled.CheckCircle, contentDescription = if (checked) "버릴 사진" else "남길 사진",
-                                    tint = if (checked) Color(0xFFFF5252) else Color.White.copy(alpha = 0.5f),
-                                    modifier = Modifier.align(Alignment.TopEnd).padding(4.dp),
-                                )
-                            }
-                            Text(if (i == g.best) "추천" else g.notes[i] ?: "", color = if (i == g.best) Accent else Faint, fontSize = 12.sp)
-                        }
-                    }
-                }
-            }
-        }
-        val chosen = shown.flatMap { (g, indexes) -> indexes.map { g.items[it] } }.filter { it.uri in remove }
-        Button(onClick = { onTrash(chosen) }, enabled = chosen.isNotEmpty(), modifier = Modifier.fillMaxWidth().padding(16.dp)) {
-            Text("${chosen.size}장 휴지통으로 (${GalleryText.size(chosen.sumOf { it.bytes })})")
-        }
     }
 }
 

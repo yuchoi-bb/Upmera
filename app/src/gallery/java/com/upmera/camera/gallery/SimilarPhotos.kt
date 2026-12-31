@@ -7,12 +7,17 @@ import com.upmera.camera.edit.ColorMath
 import com.upmera.camera.edit.MlKit
 import com.upmera.camera.edit.PhotoFiles
 import com.upmera.camera.edit.PhotoOps
+import com.upmera.camera.edit.RecognitionException
+import kotlin.math.abs
 
 /** Pure math for finding near-duplicates and judging them. */
 object SimilarMath {
-    /** Taken this soon after each other, similar photos belong together. */
-    const val GAP_MS = 15_000L
-    private const val MAX_DIFFERENT_BITS = 14
+    /** Taken this soon after each other, photos only need to be roughly alike. */
+    const val BURST_MS = 15_000L
+    /** Up to this far apart, they must be nearly the same picture. */
+    const val RETAKE_MS = 10 * 60_000L
+    private const val BURST_BITS = 14
+    private const val RETAKE_BITS = 8
 
     /** 64 bits telling where a 9×8 copy of the picture gets brighter from left to right. */
     fun hash(pixels: IntArray): Long {
@@ -24,30 +29,30 @@ object SimilarMath {
         return h
     }
 
-    fun similar(a: Long, b: Long): Boolean = (a xor b).countOneBits() <= MAX_DIFFERENT_BITS
-
-    /**
-     * Indexes of photos with a neighbour close in time. [times] is sorted, in either
-     * direction. Only these need to be opened at all.
-     */
-    fun runs(times: List<Long>): List<List<Int>> {
-        val out = mutableListOf<MutableList<Int>>()
-        for (i in times.indices) {
-            if (i > 0 && kotlin.math.abs(times[i] - times[i - 1]) <= GAP_MS) out.last() += i else out += mutableListOf(i)
-        }
-        return out.filter { it.size > 1 }
+    fun similar(a: Long, b: Long, apartMs: Long): Boolean {
+        val different = (a xor b).countOneBits()
+        return (apartMs <= BURST_MS && different <= BURST_BITS) || (apartMs <= RETAKE_MS && different <= RETAKE_BITS)
     }
 
-    /** Splits a run where the picture changes. */
-    fun groups(run: List<Int>, hash: (Int) -> Long?): List<List<Int>> {
-        val out = mutableListOf<MutableList<Int>>()
-        var last: Long? = null
-        for (i in run) {
+    /**
+     * Indexes of one day's photos with a neighbour close in time; the others can't have a
+     * similar one and need not be opened. [times] is sorted, in either direction.
+     */
+    fun candidates(times: List<Long>): List<Int> = times.indices.filter { i ->
+        (i > 0 && abs(times[i] - times[i - 1]) <= RETAKE_MS) ||
+            (i < times.lastIndex && abs(times[i] - times[i + 1]) <= RETAKE_MS)
+    }
+
+    /** Groups similar photos of one day. [hash] is null for photos that can't be opened. */
+    fun groups(indexes: List<Int>, times: List<Long>, hash: (Int) -> Long?): List<List<Int>> {
+        class Group(val members: MutableList<Int>, var last: Long)
+        val out = mutableListOf<Group>()
+        for (i in indexes) {
             val h = hash(i) ?: continue
-            if (last != null && similar(last, h)) out.last() += i else out += mutableListOf(i)
-            last = h
+            val home = out.asReversed().firstOrNull { similar(it.last, h, abs(times[i] - times[it.members.last()])) }
+            if (home != null) { home.members += i; home.last = h } else out += Group(mutableListOf(i), h)
         }
-        return out.filter { it.size > 1 }
+        return out.map { it.members }.filter { it.size > 1 }
     }
 
     /** How crisp a picture is: the spread of its edges (Laplacian variance). */
@@ -92,39 +97,54 @@ object SimilarMath {
 data class SimilarGroup(val items: List<GalleryItem>, val best: Int, val notes: List<String?>)
 
 object SimilarPhotos {
-    /** Blocking. Looks through [items] (newest first); [onProgress] gets 0..1 and may throw to cancel. */
-    fun find(context: Context, items: List<GalleryItem>, onProgress: (Float) -> Unit): List<SimilarGroup> {
-        val photos = items.filter { !it.video }
-        val runs = SimilarMath.runs(photos.map { it.takenAt })
-        val out = mutableListOf<SimilarGroup>()
-        runs.forEachIndexed { n, run ->
-            onProgress(n.toFloat() / runs.size)
-            val groups = SimilarMath.groups(run) { i ->
-                runCatching {
-                    SimilarMath.hash(pixels(Bitmap.createScaledBitmap(context.contentResolver.loadThumbnail(photos[i].uri, Size(128, 128), null), 9, 8, true)))
-                }.getOrNull()
-            }
-            for (g in groups) {
-                val looks = g.map { i ->
-                    onProgress(n.toFloat() / runs.size)
-                    runCatching { look(PhotoFiles.load(context, photos[i].uri, maxSide = 1280)) }.getOrDefault(SimilarMath.Look(0f, null))
-                }
-                val judged = SimilarMath.judge(looks)
-                // A favorite is never suggested for removal: prefer it as the one to keep.
-                val best = g.indices.firstOrNull { photos[g[it]].favorite } ?: judged.best
-                out += SimilarGroup(g.map { photos[it] }, best, judged.notes)
-            }
+    /** Edited copies, screenshots and scanned pages look alike on purpose; they are left alone. */
+    fun counts(item: GalleryItem): Boolean = !item.video && !item.name.endsWith("_edit.jpg") &&
+        !item.folder.contains("Screenshots", ignoreCase = true) && !item.folder.startsWith("DCIM/Upmera/Scans")
+
+    /**
+     * Blocking. Compares the photos of one day with each other. [keepGoing] is called often
+     * and may throw to cancel. [eyes]: how open the least open eyes are, null without faces.
+     */
+    fun scanDay(
+        context: Context,
+        items: List<GalleryItem>,
+        keepGoing: () -> Unit = {},
+        eyes: (Bitmap) -> Float? = ::openEyes,
+    ): List<SimilarGroup> {
+        val photos = items.filter(::counts).sortedByDescending { it.takenAt }
+        val times = photos.map { it.takenAt }
+        val groups = SimilarMath.groups(SimilarMath.candidates(times), times) { i ->
+            keepGoing()
+            runCatching {
+                SimilarMath.hash(pixels(Bitmap.createScaledBitmap(context.contentResolver.loadThumbnail(photos[i].uri, Size(128, 128), null), 9, 8, true)))
+            }.getOrNull()
         }
-        onProgress(1f)
-        return out
+        return groups.map { g ->
+            val looks = g.map { i ->
+                keepGoing()
+                val photo = runCatching { PhotoFiles.load(context, photos[i].uri, maxSide = 1280) }.getOrNull()
+                if (photo == null) SimilarMath.Look(0f, null) else {
+                    val small = PhotoOps.small(photo, 640)
+                    SimilarMath.Look(SimilarMath.sharpness(pixels(small), small.width, small.height), eyes(photo))
+                }
+            }
+            val judged = SimilarMath.judge(looks)
+            // A favorite is never suggested for removal: prefer it as the one to keep.
+            val best = g.indices.firstOrNull { photos[g[it]].favorite } ?: judged.best
+            SimilarGroup(g.map { photos[it] }, best, judged.notes)
+        }
     }
 
-    private fun look(photo: Bitmap): SimilarMath.Look {
-        val small = PhotoOps.small(photo, 640)
-        val faces = runCatching { MlKit.faces(photo) }.getOrDefault(emptyList())
+    private fun openEyes(photo: Bitmap): Float? {
+        val faces = try {
+            MlKit.faces(photo)
+        } catch (e: RecognitionException) {
+            // A day is only looked at once, so don't settle for a result without faces.
+            if (e.moduleMissing) throw e
+            return null
+        }
         // The people the photo is about, not passers-by.
-        val main = faces.filter { it.box.width() >= faces[0].box.width() * 0.4f }.mapNotNull { it.eyesOpen }
-        return SimilarMath.Look(SimilarMath.sharpness(pixels(small), small.width, small.height), main.minOrNull())
+        return faces.filter { it.box.width() >= faces[0].box.width() * 0.4f }.mapNotNull { it.eyesOpen }.minOrNull()
     }
 
     private fun pixels(b: Bitmap): IntArray {
