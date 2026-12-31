@@ -48,8 +48,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -98,6 +100,9 @@ private enum class Tool { ERASE, SHARPEN, CROP, ADJUST, FILTER, BLUR, MARKUP }
 /** How many earlier versions are kept for undo (each up to ~50 MB). */
 private const val MAX_UNDO = 3
 
+/** A state of the photo. [shape] counts crops and turns: with the same count, two versions line up. */
+private class Version(val photo: Bitmap, val shape: Int)
+
 /** Photo editor: every tool turns the current picture into a new one, which can be undone. */
 @Composable
 fun EditorScreen(uri: Uri, onClose: () -> Unit, onSaved: (Uri) -> Unit) {
@@ -105,12 +110,17 @@ fun EditorScreen(uri: Uri, onClose: () -> Unit, onSaved: (Uri) -> Unit) {
     val scope = rememberCoroutineScope()
     var original by remember { mutableStateOf<Bitmap?>(null) }
     var photo by remember { mutableStateOf<Bitmap?>(null) }
-    val undo = remember { mutableStateListOf<Bitmap>() }
+    var shape by remember { mutableIntStateOf(0) }
+    val undo = remember { mutableStateListOf<Version>() }
     var tool by remember { mutableStateOf<Tool?>(null) }
     var busy by remember { mutableStateOf<String?>(null) }
     var job by remember { mutableStateOf<Job?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
+    /** The original while the photo is held down. */
+    var holding by remember { mutableStateOf(false) }
     var comparing by remember { mutableStateOf(false) }
+    /** Compare with the version before the last edit instead of the original. */
+    var withLast by remember { mutableStateOf(false) }
     var askLeave by remember { mutableStateOf(false) }
     val changed = photo != null && photo !== original
 
@@ -120,8 +130,9 @@ fun EditorScreen(uri: Uri, onClose: () -> Unit, onSaved: (Uri) -> Unit) {
         if (photo == null) message = "사진을 열지 못했어요"
     }
 
-    fun commit(result: Bitmap) {
-        photo?.let { undo += it }
+    fun commit(result: Bitmap, reshaped: Boolean = false) {
+        photo?.let { undo += Version(it, shape) }
+        if (reshaped) shape++
         if (undo.size > MAX_UNDO) undo.removeAt(0)
         photo = result
         tool = null
@@ -162,7 +173,9 @@ fun EditorScreen(uri: Uri, onClose: () -> Unit, onSaved: (Uri) -> Unit) {
                     }
                 },
             )
-            message = "화질을 개선했어요. 사진을 누르고 있으면 원본이 보여요"
+            comparing = true
+            withLast = undo.size > 1
+            message = "화질을 개선했어요. 선을 좌우로 밀어 비교하고, 두 손가락으로 확대해 보세요"
         }
     }
 
@@ -175,7 +188,7 @@ fun EditorScreen(uri: Uri, onClose: () -> Unit, onSaved: (Uri) -> Unit) {
                 Text("편집", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.weight(1f))
                 TextButton(
-                    onClick = { undo.removeLastOrNull()?.let { photo = it; message = null } },
+                    onClick = { undo.removeLastOrNull()?.let { photo = it.photo; shape = it.shape; message = null; if (undo.isEmpty()) comparing = false } },
                     enabled = undo.isNotEmpty() && busy == null,
                 ) { Text("되돌리기") }
                 Button(
@@ -191,23 +204,41 @@ fun EditorScreen(uri: Uri, onClose: () -> Unit, onSaved: (Uri) -> Unit) {
             Box(
                 Modifier.weight(1f).fillMaxWidth().pointerInput(Unit) {
                     detectTapGestures(onPress = {
-                        val timer = scope.launch { delay(200); comparing = true }
+                        val timer = scope.launch { delay(200); holding = true }
                         tryAwaitRelease()
                         timer.cancel()
-                        comparing = false
+                        holding = false
                     })
                 },
                 contentAlignment = Alignment.Center,
             ) {
-                (if (comparing) original else photo)?.let {
-                    Image(it.asImageBitmap(), contentDescription = "사진", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+                val now = photo
+                val first = original
+                if (comparing && changed && now != null && first != null) {
+                    val before = undo.lastOrNull().takeIf { withLast } ?: Version(first, 0)
+                    CompareView(before.photo, now, sameShape = before.shape == shape)
+                } else {
+                    (if (holding) first else now)?.let {
+                        Image(it.asImageBitmap(), contentDescription = "사진", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+                    }
+                    if (holding) Tag("원본", Modifier.align(Alignment.TopCenter))
                 }
-                if (comparing) Tag("원본", Modifier.align(Alignment.TopCenter))
                 busy?.let { Busy(it) { job?.cancel() } }
             }
 
+            if (changed) {
+                Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(comparing, onClick = { comparing = !comparing; message = null }, label = { Text("전후 비교") }, enabled = busy == null)
+                    if (comparing && undo.size > 1) {
+                        FilterChip(!withLast, onClick = { withLast = false }, label = { Text("원본과") })
+                        FilterChip(withLast, onClick = { withLast = true }, label = { Text("직전과") })
+                    }
+                }
+            }
             Text(
-                message ?: if (changed) "사진을 누르고 있으면 원본과 비교할 수 있어요" else "도구를 고르세요. 원본 사진은 바뀌지 않아요",
+                message ?: if (comparing && (undo.lastOrNull()?.shape.takeIf { withLast } ?: 0) != shape) "사진 모양이 바뀌어서 이전과 이후를 따로 보여줘요"
+                else if (comparing) "선을 좌우로 밀어 비교하고, 두 손가락으로 확대해 보세요"
+                else if (changed) "'전후 비교'를 누르거나 사진을 누르고 있으면 비교할 수 있어요" else "도구를 고르세요. 원본 사진은 바뀌지 않아요",
                 color = Faint, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
             )
             val ready = photo != null && busy == null
@@ -235,7 +266,7 @@ fun EditorScreen(uri: Uri, onClose: () -> Unit, onSaved: (Uri) -> Unit) {
     if (current != null) when (tool) {
         Tool.ERASE -> EraserScreen(current, onClose = { tool = null }, onDone = ::commit)
         Tool.SHARPEN -> SharpenTool(current, onClose = { tool = null }, onDone = ::commit)
-        Tool.CROP -> CropTool(current, onClose = { tool = null }, onDone = ::commit)
+        Tool.CROP -> CropTool(current, onClose = { tool = null }, onDone = { commit(it, reshaped = true) })
         Tool.ADJUST -> AdjustTool(current, onClose = { tool = null }, onDone = ::commit)
         Tool.FILTER -> FilterTool(current, onClose = { tool = null }, onDone = ::commit)
         Tool.BLUR -> BlurTool(current, onClose = { tool = null }, onDone = ::commit)
@@ -283,8 +314,11 @@ internal fun ToolFrame(
     onClose: () -> Unit,
     onDone: (Bitmap) -> Unit,
     picture: @Composable () -> Unit,
+    /** Before and after of the current settings, to look at before applying them. */
+    compare: @Composable () -> Unit,
     controls: @Composable () -> Unit,
 ) {
+    var comparing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
@@ -310,11 +344,14 @@ internal fun ToolFrame(
                 ) { Text("적용") }
             }
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                picture()
+                if (comparing && canApply) compare() else picture()
                 if (busy) Busy("적용하는 중…")
             }
             if (failed) Text("적용하지 못했어요", color = Color(0xFFFF8A65), modifier = Modifier.padding(horizontal = 16.dp))
-            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) { controls() }
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+                FilterChip(comparing && canApply, onClick = { comparing = !comparing }, label = { Text("전후 비교") }, enabled = canApply && !busy)
+                controls()
+            }
         }
     }
 }
@@ -331,6 +368,7 @@ private fun SharpenTool(photo: Bitmap, onClose: () -> Unit, onDone: (Bitmap) -> 
     ToolFrame(
         "선명하게", amount > 0f, edit = { PhotoOps.sharpened(photo, amount) }, onClose, onDone,
         picture = { Image(preview.asImageBitmap(), null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize()) },
+        compare = { CompareView(small, preview) },
         controls = { LabeledSlider("세기", amount, 0f..2f, { "${(it * 50).roundToInt()}" }) { amount = it } },
     )
 }
@@ -343,6 +381,7 @@ private fun AdjustTool(photo: Bitmap, onClose: () -> Unit, onDone: (Bitmap) -> U
     ToolFrame(
         "밝기·색", a != Adjust(), edit = { PhotoOps.colored(photo, matrix) }, onClose, onDone,
         picture = { Tinted(photo, matrix, Modifier.fillMaxSize()) },
+        compare = { CompareView(photo, photo, afterFilter = tint(matrix)) },
         controls = {
             LabeledSlider("밝기", a.brightness, -1f..1f, percent) { a = a.copy(brightness = it) }
             LabeledSlider("대비", a.contrast, -1f..1f, percent) { a = a.copy(contrast = it) }
@@ -359,6 +398,7 @@ private fun FilterTool(photo: Bitmap, onClose: () -> Unit, onDone: (Bitmap) -> U
     ToolFrame(
         "필터", filter != PhotoFilter.NONE, edit = { PhotoOps.colored(photo, filter.matrix) }, onClose, onDone,
         picture = { Tinted(photo, filter.matrix, Modifier.fillMaxSize()) },
+        compare = { CompareView(photo, photo, afterFilter = tint(filter.matrix)) },
         controls = {
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 PhotoFilter.entries.forEach { f ->
@@ -375,8 +415,10 @@ private fun FilterTool(photo: Bitmap, onClose: () -> Unit, onDone: (Bitmap) -> U
 @Composable
 private fun Tinted(photo: Bitmap, matrix: FloatArray, modifier: Modifier, scale: ContentScale = ContentScale.Fit) {
     val image = remember(photo) { photo.asImageBitmap() }
-    Image(image, null, contentScale = scale, colorFilter = ColorFilter.colorMatrix(ColorMatrix(matrix.copyOf())), modifier = modifier)
+    Image(image, null, contentScale = scale, colorFilter = tint(matrix), modifier = modifier)
 }
+
+private fun tint(matrix: FloatArray) = ColorFilter.colorMatrix(ColorMatrix(matrix.copyOf()))
 
 @Composable
 internal fun LabeledSlider(label: String, value: Float, range: ClosedFloatingPointRange<Float>, text: (Float) -> String, onChange: (Float) -> Unit) {
@@ -419,6 +461,12 @@ private fun CropTool(photo: Bitmap, onClose: () -> Unit, onDone: (Bitmap) -> Uni
         "자르기·회전", !turning && (work !== photo || degrees != 0f || !full),
         edit = { if (degrees == 0f && full) work else PhotoOps.cropped(work, crop, degrees) }, onClose, onDone,
         picture = { CropArea(work, degrees, crop, shape.second) { crop = it } },
+        compare = {
+            val result by produceState<Bitmap?>(null, work, crop, degrees) {
+                value = withContext(Dispatchers.Default) { runCatching { PhotoOps.cropped(work, crop, degrees) }.getOrNull() }
+            }
+            result?.let { CompareView(photo, it, sameShape = false) }
+        },
         controls = {
             LabeledSlider("기울기", degrees, -15f..15f, { "${it.roundToInt()}°" }) { degrees = if (abs(it) < 0.4f) 0f else it }
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

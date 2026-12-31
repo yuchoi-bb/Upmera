@@ -129,6 +129,7 @@ fun EraserScreen(source: Bitmap, onClose: () -> Unit, onDone: (Bitmap) -> Unit) 
             previous = current
             photo = result
             strokes.clear()
+            comparing = true
         }
     }
 
@@ -151,9 +152,10 @@ fun EraserScreen(source: Bitmap, onClose: () -> Unit, onDone: (Bitmap) -> Unit) 
 
             Box(Modifier.weight(1f).fillMaxWidth().clipToBounds(), contentAlignment = Alignment.Center) {
                 photo?.let { current ->
-                    PaintArea(
-                        photo = if (comparing) previous ?: current else current,
-                        strokes = if (comparing) emptyList() else strokes,
+                    val before = previous
+                    if (comparing && before != null) CompareView(before, current) else PaintArea(
+                        photo = current,
+                        strokes = strokes,
                         brushDp = brush,
                         enabled = busy == null,
                         onStroke = { strokes += it; error = null },
@@ -168,6 +170,7 @@ fun EraserScreen(source: Bitmap, onClose: () -> Unit, onDone: (Bitmap) -> Unit) 
                 Text(
                     error ?: when {
                         strokes.isNotEmpty() -> "다 칠했으면 '지우고 배경 채우기'를 누르세요"
+                        comparing -> "왼쪽이 이전, 오른쪽이 이후예요. 더 지우려면 '비교 끝내기'를 누르세요"
                         edited -> "더 지울 부분을 칠하거나 '적용'을 누르세요"
                         else -> "지울 부분을 형광펜처럼 칠하세요 · 두 손가락으로 확대"
                     },
@@ -193,7 +196,7 @@ fun EraserScreen(source: Bitmap, onClose: () -> Unit, onDone: (Bitmap) -> Unit) 
                             onClick = { comparing = !comparing },
                             enabled = busy == null,
                             modifier = Modifier.weight(1f),
-                        ) { Text(if (comparing) "지운 뒤 보기" else "전 사진 보기") }
+                        ) { Text(if (comparing) "비교 끝내기" else "전후 비교") }
                     }
                 }
                 Button(

@@ -142,12 +142,29 @@ class ScreensTest {
                 "밝기·색" -> rule.onNodeWithText("밝기").assertExists()
             }
             shot("tool_${tool.take(2)}")
+            if (tool == "필터") {
+                val buttons = rule.onAllNodes(hasText("전후 비교")) // the editor below has one too
+                buttons[buttons.fetchSemanticsNodes().size - 1].performClick()
+                rule.onNodeWithContentDescription("이전과 이후 비교").assertExists()
+                shot("compare_tool")
+            }
             if (tool == "밝기·색") { rule.onNodeWithText("취소").performClick(); continue }
             rule.onNodeWithText("적용").performClick()
             rule.waitUntil(180_000) { rule.onAllNodes(hasText("적용")).fetchSemanticsNodes().isEmpty() }
         }
         rule.onNodeWithText("저장").assertIsEnabled()
         shot("edited")
+        rule.onNodeWithText("전후 비교").performClick() // cropped since the original: next to each other
+        rule.onNodeWithContentDescription("이후").assertExists()
+        shot("compare_side")
+        rule.onNodeWithText("직전과").performClick() // only the filter: one picture with a line
+        val split = rule.onNodeWithContentDescription("이전과 이후 비교")
+        fun red(x: Float) = split.captureToImage().asAndroidBitmap().let { b -> b.getPixel((b.width * x).toInt(), b.height * 3 / 5).let { Color.green(it) - Color.red(it) } }
+        assertTrue("green before, gray after", red(0.2f) > 40 && red(0.8f) < 10)
+        shot("compare_split")
+        split.performTouchInput { swipeLeft(startX = centerX, endX = width * 0.1f) }
+        assertTrue("the line moved left", red(0.2f) < 10)
+        rule.onNodeWithText("전후 비교").performClick()
         repeat(3) { rule.onNodeWithText("되돌리기").performClick() }
         rule.onNodeWithText("저장").assertIsNotEnabled()
 

@@ -28,6 +28,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -72,6 +73,7 @@ internal fun BlurTool(photo: Bitmap, onClose: () -> Unit, onDone: (Bitmap) -> Un
             Image((preview ?: photo).asImageBitmap(), null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
             if (blur == null && error == null) Busy("사람과 배경을 나누는 중…")
         },
+        compare = { CompareView(photo, preview ?: photo) },
         controls = {
             error?.let { Text(it, color = Color(0xFFFF8A65), fontSize = 13.sp) }
             LabeledSlider("세기", strength, 2f..40f, { "${it.roundToInt()}" }) { strength = it }
@@ -124,6 +126,11 @@ internal fun MarkupTool(photo: Bitmap, onClose: () -> Unit, onDone: (Bitmap) -> 
                 },
             )
             if (busy) Busy("얼굴 찾는 중…")
+        },
+        compare = {
+            val now = marks.toList()
+            val result by produceState<Bitmap?>(null, now) { value = withContext(Dispatchers.Default) { markup.render(now) } }
+            result?.let { CompareView(photo, it) }
         },
         controls = {
             Text(
