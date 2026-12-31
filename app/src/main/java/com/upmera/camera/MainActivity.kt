@@ -24,8 +24,9 @@ class MainActivity : ComponentActivity() {
         remote = RemoteInputManager(this, state)
         setContent { UpmeraApp(state) }
 
-        // Never replace the app in the middle of a recording.
-        state.updater.checkOnLaunch(canInstallNow = { !state.camera.isRecording })
+        // Never replace the app in the middle of a recording or burst.
+        state.updater.hold(this) { state.camera.isRecording || state.camera.burstProgress != null || state.camera.countdown != null }
+        state.updater.checkOnLaunch()
     }
 
     override fun onResume() {
@@ -38,6 +39,7 @@ class MainActivity : ComponentActivity() {
         remote.handleKeyEvent(event) || super.dispatchKeyEvent(event)
 
     override fun onDestroy() {
+        state.updater.release(this)
         state.camera.release()
         super.onDestroy()
     }

@@ -40,8 +40,7 @@ class AppState(activity: ComponentActivity) : RemoteInputManager.Listener {
 
     val store = ButtonMappingStore(activity)
     val camera = UpmeraCamera(activity, activity.lifecycleScope)
-    val updater = AppUpdater(activity.applicationContext, activity.lifecycleScope)
-        .also { AppUpdater.instance = it }
+    val updater = AppUpdater.get(activity)
 
     var screen by mutableStateOf(Screen.CAMERA)
 

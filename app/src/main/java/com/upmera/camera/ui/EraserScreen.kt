@@ -324,7 +324,7 @@ internal fun PaintArea(
 }
 
 @Composable
-private fun ApiKeyDialog(settings: GeminiSettings, client: GeminiClient, onDismiss: () -> Unit, onReady: () -> Unit) {
+internal fun ApiKeyDialog(settings: GeminiSettings, client: GeminiClient, onDismiss: () -> Unit, onReady: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var key by remember { mutableStateOf("") }

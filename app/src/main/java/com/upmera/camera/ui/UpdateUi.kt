@@ -47,6 +47,7 @@ fun UpdateBanner(updater: AppUpdater) {
             text = "새 버전 ${state.release.version} 내려받는 중…"
             progress = state.progress
         }
+        is State.Waiting -> text = "새 버전 ${state.release.version}을 받았어요. 하던 작업이 끝나면 설치해요"
         is State.Installing -> text = "설치 중… 앱이 잠시 닫히면 다시 열어주세요"
         is State.Failed -> {
             text = state.message
@@ -93,7 +94,7 @@ fun UpdateCard(updater: AppUpdater) {
             Column(Modifier.weight(1f)) {
                 Text("자동 업데이트", color = Color.White)
                 Text(
-                    "앱을 열 때 새 버전이 있으면 내려받아 설치해요. 녹화 중에는 설치하지 않아요.",
+                    "앱을 열 때 새 버전이 있으면 내려받아 설치해요. 녹화나 편집 중에는 끝날 때까지 기다려요.",
                     color = Color.White.copy(alpha = 0.6f),
                     fontSize = 12.sp,
                 )
@@ -108,6 +109,7 @@ fun UpdateCard(updater: AppUpdater) {
             is State.Available -> "새 버전 ${s.release.version}이 있어요"
             is State.NeedsPermission -> "‘이 출처 허용’이 필요해요"
             is State.Downloading -> "내려받는 중 ${(s.progress * 100).toInt()}%"
+            is State.Waiting -> "받아 뒀어요. 하던 작업이 끝나면 설치해요"
             is State.Installing -> "설치 중…"
             is State.Failed -> s.message
             State.Idle -> null

@@ -179,6 +179,7 @@ fun EditorScreen(uri: Uri, onClose: () -> Unit, onSaved: (Uri) -> Unit) {
         }
     }
 
+    HoldUpdates()
     BackHandler { if (busy != null) job?.cancel() else if (changed) askLeave = true else onClose() }
 
     Surface(Modifier.fillMaxSize(), color = Color.Black) {

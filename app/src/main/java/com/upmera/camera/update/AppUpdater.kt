@@ -1,5 +1,6 @@
 package com.upmera.camera.update
 
+import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -12,9 +13,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.upmera.camera.BuildConfig
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -30,7 +34,11 @@ import java.net.URL
  * once. After that, on Android 12+, the app is the installer of record and later
  * updates install without a confirmation tap.
  */
-class AppUpdater(private val context: Context, private val scope: CoroutineScope) {
+class AppUpdater private constructor(private val context: Context) {
+
+    // Shared by the camera and the gallery, so it outlives either screen.
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val holds = mutableMapOf<Any, () -> Boolean>()
 
     data class Release(val version: String, val apkUrl: String, val notes: String)
 
@@ -41,6 +49,8 @@ class AppUpdater(private val context: Context, private val scope: CoroutineScope
         data class Available(val release: Release) : State
         data class NeedsPermission(val release: Release) : State
         data class Downloading(val release: Release, val progress: Float) : State
+        /** Downloaded; installing would interrupt what the user is doing. */
+        data class Waiting(val release: Release) : State
         data class Installing(val release: Release) : State
         data class Failed(val message: String) : State
     }
@@ -61,13 +71,13 @@ class AppUpdater(private val context: Context, private val scope: CoroutineScope
     }
 
     /** Called on app start; checks at most once every [AUTO_CHECK_INTERVAL_MS]. */
-    fun checkOnLaunch(canInstallNow: () -> Boolean) {
+    fun checkOnLaunch() {
         val last = prefs.getLong(KEY_LAST_CHECK, 0)
         if (System.currentTimeMillis() - last < AUTO_CHECK_INTERVAL_MS) return
-        check(manual = false, canInstallNow = canInstallNow)
+        check(manual = false)
     }
 
-    fun check(manual: Boolean = true, canInstallNow: () -> Boolean = { true }) {
+    fun check(manual: Boolean = true) {
         if (job?.isActive == true) return
         job = scope.launch {
             state = State.Checking
@@ -85,9 +95,16 @@ class AppUpdater(private val context: Context, private val scope: CoroutineScope
                 return@launch
             }
             state = State.Available(release)
-            if (autoInstall && canInstallNow()) downloadAndInstall(release)
+            if (autoInstall) downloadAndInstall(release)
         }
     }
+
+    /** Installing closes the app: while [busy] says so (recording, editing), it waits. Main thread. */
+    fun hold(key: Any, busy: () -> Boolean) { holds[key] = busy }
+
+    fun release(key: Any) { holds.remove(key) }
+
+    internal val isHeld: Boolean get() = holds.values.any { it() }
 
     /** Starts installing [release]; asks for the install permission first if needed. */
     fun install(release: Release) {
@@ -110,7 +127,7 @@ class AppUpdater(private val context: Context, private val scope: CoroutineScope
     }
 
     fun dismiss() {
-        if (state !is State.Downloading && state !is State.Installing) state = State.Idle
+        if (state !is State.Downloading && state !is State.Waiting && state !is State.Installing) state = State.Idle
     }
 
     private suspend fun downloadAndInstall(release: Release) {
@@ -124,10 +141,16 @@ class AppUpdater(private val context: Context, private val scope: CoroutineScope
             withContext(Dispatchers.IO) {
                 download(release.apkUrl, apk) { p -> scope.launch { state = State.Downloading(release, p) } }
             }
+            while (isHeld) {
+                state = State.Waiting(release)
+                delay(1_000)
+            }
             state = State.Installing(release)
             withContext(Dispatchers.IO) { installApk(apk) }
             // From here the system shows the confirmation (first time) or installs
             // and replaces the running app; results arrive in InstallResultReceiver.
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.w(TAG, "update install failed", e)
             state = State.Failed("업데이트 설치에 실패했어요 (${e.message})")
@@ -227,8 +250,13 @@ class AppUpdater(private val context: Context, private val scope: CoroutineScope
         private const val RAW_BASE = "https://raw.githubusercontent.com/${BuildConfig.UPDATE_REPO}/HEAD"
 
         /** The live updater, so the install receiver can report failures to the UI. */
+        @SuppressLint("StaticFieldLeak") // holds only the application context
         @Volatile
         internal var instance: AppUpdater? = null
+            private set
+
+        fun get(context: Context): AppUpdater =
+            instance ?: synchronized(this) { instance ?: AppUpdater(context.applicationContext).also { instance = it } }
 
         /** True if [candidate] (e.g. "0.3.0") is a higher version than [current]. */
         fun isNewer(candidate: String, current: String): Boolean {

@@ -96,6 +96,7 @@ import com.upmera.camera.gallery.Album
 import com.upmera.camera.gallery.GalleryItem
 import com.upmera.camera.gallery.GalleryText
 import com.upmera.camera.gallery.MediaLibrary
+import com.upmera.camera.update.AppUpdater
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -155,6 +156,7 @@ fun UpGalleryScreen(onClose: () -> Unit, onCamera: () -> Unit) {
     var all by remember { mutableStateOf<List<GalleryItem>?>(null) }
     var trashed by remember { mutableStateOf<List<GalleryItem>>(emptyList()) }
     var reload by remember { mutableIntStateOf(0) }
+    val updater = remember { AppUpdater.get(context) }
     var fullAccess by remember { mutableStateOf(hasPhotoAccess(context)) }
 
     var tab by remember { mutableStateOf(GalleryTab.PHOTOS) }
@@ -162,7 +164,10 @@ fun UpGalleryScreen(onClose: () -> Unit, onCamera: () -> Unit) {
     var search by remember { mutableStateOf<String?>(null) }
     var selected by remember { mutableStateOf<Set<Uri>>(emptySet()) }
     var viewing by remember { mutableStateOf<Uri?>(null) }
-    var columns by remember { mutableIntStateOf(4) }
+    val prefs = remember { GalleryPrefs(context) }
+    var columns by remember { mutableIntStateOf(prefs.columns) }
+    var settings by remember { mutableStateOf(false) }
+    fun changeColumns(n: Int) { columns = n; prefs.columns = n }
     var faceVideo by remember { mutableStateOf<List<GalleryItem>?>(null) }
     var cleaning by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
@@ -174,6 +179,7 @@ fun UpGalleryScreen(onClose: () -> Unit, onCamera: () -> Unit) {
     LaunchedEffect(Unit) { if (!fullAccess) ask.launch(photoPermissions()) }
     LifecycleResumeEffect(Unit) {
         reload++
+        updater.onResume()
         onPauseOrDispose {}
     }
     LaunchedEffect(reload) {
@@ -253,7 +259,7 @@ fun UpGalleryScreen(onClose: () -> Unit, onCamera: () -> Unit) {
                     )
                     if (tab != GalleryTab.ALBUMS || album != null) {
                         IconButton(onClick = { search = "" }) { Icon(Icons.Filled.Search, "검색", tint = Color.White) }
-                        IconButton(onClick = { columns = if (columns == 6) 3 else columns + 1 }) {
+                        IconButton(onClick = { changeColumns(if (columns == 6) 3 else columns + 1) }) {
                             Icon(Icons.Filled.GridView, "사진 크기 바꾸기", tint = Color.White)
                         }
                     }
@@ -267,10 +273,12 @@ fun UpGalleryScreen(onClose: () -> Unit, onCamera: () -> Unit) {
                                 faceVideo = items.filter { it.folder == folder }
                             })
                             DropdownMenuItem(text = { Text("비슷한 사진 정리") }, onClick = { menu = false; cleaning = true })
+                            DropdownMenuItem(text = { Text("설정·업데이트") }, onClick = { menu = false; settings = true })
                         }
                     }
                 }
             }
+            UpdateBanner(updater)
             if (!fullAccess) AccessHint()
 
             Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -338,6 +346,7 @@ fun UpGalleryScreen(onClose: () -> Unit, onCamera: () -> Unit) {
         )
     }
 
+    if (settings) GallerySettingsScreen(columns, ::changeColumns, onClose = { settings = false })
     if (cleaning) CleanupScreen(items, onTrash = { actions.trash(it, true) }, onClose = { cleaning = false })
     faceVideo?.let { list ->
         FaceVideoScreen(

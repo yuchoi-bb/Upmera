@@ -111,6 +111,19 @@ class ScreensTest {
     }
 
     @Test
+    fun updateWaitsWhileEditing() {
+        val updater = com.upmera.camera.update.AppUpdater.get(rule.activity)
+        val shown = androidx.compose.runtime.mutableStateOf(true)
+        val uri = file("scene.jpg", scene())
+        rule.setContent { UpmeraTheme { if (shown.value) EditorScreen(uri, {}, {}) } }
+        rule.waitForIdle()
+        assertTrue(rule.runOnUiThread<Boolean> { updater.isHeld })
+        shown.value = false
+        rule.waitForIdle()
+        assertTrue(rule.runOnUiThread<Boolean> { !updater.isHeld })
+    }
+
+    @Test
     fun cropTurnAndFlip() {
         val photo = scene()
         val c = PhotoOps.cropped(photo, CropRect(20f, 20f, 120f, 100f), 0f)
@@ -150,7 +163,8 @@ class ScreensTest {
             }
             if (tool == "밝기·색") { rule.onNodeWithText("취소").performClick(); continue }
             rule.onNodeWithText("적용").performClick()
-            rule.waitUntil(180_000) { rule.onAllNodes(hasText("적용")).fetchSemanticsNodes().isEmpty() }
+            runCatching { rule.waitUntil(30_000) { rule.onAllNodes(hasText("적용")).fetchSemanticsNodes().isEmpty() } }
+                .onFailure { shot("stuck"); throw AssertionError("$tool was not applied", it) }
         }
         rule.onNodeWithText("저장").assertIsEnabled()
         shot("edited")
@@ -336,6 +350,14 @@ class ScreensTest {
             waitForText("날짜, 앨범, 파일 이름")
             rule.onNodeWithText("휴지통").performClick()
             waitForText("휴지통이 비어")
+            rule.onNodeWithContentDescription("더보기").performClick()
+            rule.onNodeWithText("설정·업데이트").performClick()
+            waitForText("현재 버전 " + BuildConfig.VERSION_NAME)
+            rule.onNodeWithText("5장").performScrollTo().performClick()
+            shot("settings")
+            assertEquals(5, rule.activity.getSharedPreferences("gallery", 0).getInt("columns", 0))
+            rule.onNodeWithText("키 넣기").performScrollTo().performClick()
+            waitForText("키 만들러 가기")
         } finally {
             rule.activity.contentResolver.delete(added.uri, null, null)
         }

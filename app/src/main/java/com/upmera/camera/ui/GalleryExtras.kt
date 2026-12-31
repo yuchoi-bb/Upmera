@@ -127,6 +127,7 @@ internal fun FaceVideoScreen(items: List<GalleryItem>, picked: Boolean, onClose:
             Toggle("하루에 한 장만 쓰기", daily, progress == null) { daily = it }
             Toggle("날짜 표시", date, progress == null) { date = it }
             val p = progress
+            if (p != null) HoldUpdates()
             if (p == null) {
                 Button(
                     enabled = photos.size >= 2, modifier = Modifier.fillMaxWidth(),
