@@ -17,6 +17,9 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.swipe
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.getOrNull
@@ -143,6 +146,12 @@ class ScreensTest {
         rule.waitUntil(180_000) { runCatching { rule.onNodeWithText("선명하게").assertIsEnabled() }.isSuccess }
         rule.onNodeWithText("저장").assertIsNotEnabled()
         shot("editor")
+        rule.onNodeWithText("자동 보정").performScrollTo().performClick()
+        waitForText("자동 보정했어요") // and shows before and after by itself
+        rule.onNodeWithContentDescription("이전과 이후 비교").assertExists()
+        shot("auto")
+        rule.onNodeWithText("되돌리기").performClick()
+        rule.onNodeWithText("저장").assertIsNotEnabled()
 
         for (tool in listOf("선명하게", "자르기·회전", "밝기·색", "필터")) {
             rule.onNodeWithText(tool).performScrollTo().performClick()
@@ -314,6 +323,40 @@ class ScreensTest {
         waitForText("날짜 골라 조사")
     }
 
+    /** Hold one photo and slide over the next ones, then tap one off and slide back. */
+    @Test
+    fun holdingAndSlidingSelectsMany() {
+        val library = MediaLibrary(rule.activity)
+        val from = (0 until 8).map { GalleryItem(file("m$it.jpg", scene(ball = it % 2 == 0)), "image/jpeg", false, "m$it.jpg") }
+        assertEquals(0, library.copy(from, "Pictures/UpmeraMany/"))
+        val mine = library.load().filter { it.folder == "Pictures/UpmeraMany/" }
+        com.upmera.camera.ui.GalleryPrefs(rule.activity).columns = 4
+        try {
+            rule.setContent { UpmeraTheme { com.upmera.camera.ui.UpGalleryScreen({}, {}) } }
+            waitForText("오늘")
+            Thread.sleep(3_000)
+            val cell = rule.activity.window.decorView.width / 4f
+            rule.onRoot().performTouchInput {
+                val y = 56.dp.toPx() + 41.dp.toPx() + cell / 2
+                down(androidx.compose.ui.geometry.Offset(cell / 2, y))
+                advanceEventTime(700)
+                moveTo(androidx.compose.ui.geometry.Offset(cell * 1.5f, y))
+                moveTo(androidx.compose.ui.geometry.Offset(cell * 2.5f, y))
+            }
+            waitForText("3개 선택")
+            shot("dragselect")
+            rule.onRoot().performTouchInput { moveBy(androidx.compose.ui.geometry.Offset(0f, cell)) } // the row below
+            waitForText("7개 선택")
+            rule.onRoot().performTouchInput { moveBy(androidx.compose.ui.geometry.Offset(-cell, -cell)); up() }
+            waitForText("2개 선택")
+            // A plain tap still adds one photo.
+            rule.onRoot().performTouchInput { click(androidx.compose.ui.geometry.Offset(cell * 3.5f, 97.dp.toPx() + cell / 2)) }
+            waitForText("3개 선택")
+        } finally {
+            mine.forEach { rule.activity.contentResolver.delete(it.uri, null, null) }
+        }
+    }
+
     /** The real background job: past days only, finds the blurry photo, remembers, notifies and ends. */
     @Test
     fun backgroundScanRemembersPastDaysAndStops() {
@@ -371,8 +414,9 @@ class ScreensTest {
             }
             rule.onNode(big).performClick()
             waitForText("1 / 1 · 흐림")
-            val fine = rule.onAllNodes(hasText("괜찮은 사진"))
-            fine[fine.fetchSemanticsNodes().size - 1].performClick()
+            rule.onRoot().performTouchInput {
+                swipe(androidx.compose.ui.geometry.Offset(centerX, centerY - 200f), androidx.compose.ui.geometry.Offset(centerX, centerY + 180f), 250)
+            }
             waitForText("흐린 사진이 없어요")
         } finally {
             notices.cancelAll()
@@ -420,18 +464,28 @@ class ScreensTest {
             assertEquals(3, big.fetchSemanticsNodes().size)
             big[0].performClick()
             waitForText("1 / 3")
-            rule.onNodeWithText("✓ 버리기").assertExists()
-            rule.onRoot().performTouchInput { swipeLeft(startX = right * 0.9f, endX = right * 0.1f) }
+            // Up trashes, down keeps, and the next photo comes without asking.
+            fun swipe(up: Boolean) = rule.onRoot().performTouchInput {
+                val y = centerY - 200f
+                swipe(androidx.compose.ui.geometry.Offset(centerX, y), androidx.compose.ui.geometry.Offset(centerX, if (up) y - 380f else y + 380f), 250)
+            }
+            swipe(up = true)
             waitForText("2 / 3 · 추천")
-            Thread.sleep(2_000)
+            rule.onNodeWithText("버렸어요").assertExists()
+            swipe(up = true)
+            waitForText("3 / 3")
+            rule.onNodeWithText("취소").performClick() // the suggested one was a mistake
+            waitForText("2 / 3 · 추천")
+            rule.onNodeWithText("✓ 남기기").assertExists()
+            Thread.sleep(1_500)
             shot("cleanup_big")
-            rule.onNodeWithText("버리기").performClick()
-            rule.onNodeWithText("✓ 버리기").assertExists()
-            rule.onNodeWithText("남기기").performClick()
-            val back = rule.onAllNodes(androidx.compose.ui.test.hasContentDescription("뒤로"))
-            back[back.fetchSemanticsNodes().size - 1].performClick()
-            rule.onNodeWithText("2장 휴지통으로", substring = true).performClick()
-            assertEquals(2, trashed.size)
+            swipe(up = false)
+            waitForText("3 / 3")
+            rule.onNodeWithText("남겼어요").assertExists()
+            swipe(up = false) // the last one: back to the list
+            waitForText("1장 휴지통으로")
+            rule.onNodeWithText("1장 휴지통으로", substring = true).performClick()
+            assertEquals(1, trashed.size)
             rule.onNodeWithText("모두 남기기").performClick()
             waitForText("정리할 비슷한 사진이 없어요")
         } finally {
@@ -480,7 +534,11 @@ class ScreensTest {
             rule.onNodeWithText("설정·업데이트").performClick()
             waitForText("현재 버전 " + BuildConfig.VERSION_NAME)
             rule.onNodeWithText("5장").performScrollTo().performClick()
+            rule.onNodeWithText("위로 버리기 · 아래로 남기기").performScrollTo()
             shot("settings")
+            rule.onNodeWithText("위로 남기기 · 아래로 버리기").performClick()
+            assertEquals(false, com.upmera.camera.ui.GalleryPrefs(rule.activity).swipeUpTrashes)
+            com.upmera.camera.ui.GalleryPrefs(rule.activity).swipeUpTrashes = true
             assertEquals(5, rule.activity.getSharedPreferences("gallery", 0).getInt("columns", 0))
             rule.onNodeWithText("키 넣기").performScrollTo().performClick()
             waitForText("키 만들러 가기")

@@ -129,6 +129,12 @@ class CleanupStore private constructor(context: Context) {
         records.value.values.filter { r -> r.blurry.orEmpty().any { it in uris } }.map { it.copy(blurry = it.blurry.orEmpty() - uris) },
     )
 
+    /** Takes [keepBlurry] back for one photo. */
+    fun unkeepBlurry(item: GalleryItem) {
+        val r = records.value[item.day] ?: return
+        save(listOf(r.copy(blurry = (r.blurry.orEmpty() + item.uri.toString()).distinct())))
+    }
+
     fun markDone(day: LocalDate) { records.value[day]?.let { save(listOf(it.copy(done = true))) } }
 
     @Synchronized

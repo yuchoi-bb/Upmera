@@ -7,8 +7,10 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.sin
 
 /** Light and color settings, each -1..1 with 0 = unchanged. */
@@ -48,25 +50,69 @@ object ColorMath {
         )
     }
 
-    /** Settings that spread the picture's tones over the full range. [pixels] = a small copy. */
-    fun auto(pixels: IntArray): Adjust {
-        val histogram = IntArray(256)
-        for (p in pixels) histogram[luma(p)]++
-        fun percentile(share: Float): Int {
-            var left = (pixels.size * share).toInt()
-            for (i in 0..255) { left -= histogram[i]; if (left < 0) return i }
-            return 255
-        }
-        val low = percentile(0.005f)
-        val high = percentile(0.995f)
-        if (high - low < 10) return Adjust()
-        val gain = (245f / (high - low)).coerceIn(1f, 1.4f)
-        // of(): out = gain * v + 128 * (1 - gain) + brightness * 90; put the middle of the range at 128.
-        val brightness = (gain * (128 - (low + high) / 2f) / 90f).coerceIn(-0.4f, 0.4f)
-        return Adjust(brightness = brightness, contrast = gain - 1, saturation = 0.08f)
+    fun luma(p: Int): Int = ((p shr 16 and 255) * 54 + (p shr 8 and 255) * 183 + (p and 255) * 19) shr 8
+}
+
+/**
+ * Automatic correction that shows on well exposed photos too: opens up dark areas, calms
+ * very bright ones, and gives depth by raising the contrast to the surroundings.
+ */
+class ToneCurve(smallPixels: IntArray, private val smallWidth: Int, private val smallHeight: Int, private val strength: Float) {
+    /** Brightness of the wider surroundings (0..1), on the grid of the small picture. */
+    private val around: FloatArray
+    private val low: Float
+    private val high: Float
+    private val curve: FloatArray
+
+    init {
+        val luma = IntArray(smallPixels.size) { ColorMath.luma(smallPixels[it]) }
+        val sorted = luma.sortedArray()
+        // Never stretch a picture that is meant to be flat or dark all the way.
+        low = minOf(sorted[(sorted.size * 0.005f).toInt()].toFloat(), 40f)
+        high = maxOf(sorted[minOf((sorted.size * 0.995f).toInt(), sorted.lastIndex)].toFloat(), 205f)
+        val mean = luma.map { level(it.toFloat()) }.average().toFloat()
+        val wanted = (ln(0.48f) / ln(mean.coerceIn(0.05f, 0.95f))).coerceIn(0.72f, 1.15f)
+        val gamma = 1 + (wanted - 1) * 0.8f * strength
+        curve = FloatArray(256) { level(it.toFloat()).pow(gamma) }
+        around = BlurMath.smooth(FloatArray(luma.size) { luma[it].toFloat() }, smallWidth, smallHeight, 6)
+        for (i in around.indices) around[i] = level(around[i])
     }
 
-    fun luma(p: Int): Int = ((p shr 16 and 255) * 54 + (p shr 8 and 255) * 183 + (p and 255) * 19) shr 8
+    private fun level(v: Float) = ((v - low) / (high - low)).coerceIn(0f, 1f)
+
+    /** Corrects whole rows, the first being row [top] of a picture of [width]×[height], in place. */
+    fun apply(pixels: IntArray, rows: Int, top: Int, width: Int, height: Int) {
+        for (r in 0 until rows) {
+            val fy = ((top + r + 0.5f) * smallHeight / height - 0.5f).coerceIn(0f, smallHeight - 1f)
+            val y0 = fy.toInt(); val y1 = minOf(y0 + 1, smallHeight - 1); val wy = fy - y0
+            for (x in 0 until width) {
+                val fx = ((x + 0.5f) * smallWidth / width - 0.5f).coerceIn(0f, smallWidth - 1f)
+                val x0 = fx.toInt(); val x1 = minOf(x0 + 1, smallWidth - 1); val wx = fx - x0
+                val near = (around[y0 * smallWidth + x0] * (1 - wx) + around[y0 * smallWidth + x1] * wx) * (1 - wy) +
+                    (around[y1 * smallWidth + x0] * (1 - wx) + around[y1 * smallWidth + x1] * wx) * wy
+                val i = r * width + x
+                pixels[i] = correct(pixels[i], near)
+            }
+        }
+    }
+
+    private fun correct(p: Int, near: Float): Int {
+        val luma = ColorMath.luma(p)
+        val lift = 0.32f * strength * (1 - near / 0.45f).coerceIn(0f, 1f) * near / 0.45f
+        val drop = 0.07f * strength * ((near - 0.72f) / 0.28f).coerceIn(0f, 1f)
+        var t = (curve[luma] + lift - drop + 0.35f * strength * (level(luma.toFloat()) - near)).coerceIn(0f, 1f)
+        t = (t + 0.12f * strength * (t - 0.5f) * (1 - (2 * t - 1) * (2 * t - 1))).coerceIn(0f, 1f)
+        val ratio = ((t * 255 + 4) / (luma + 4)).coerceIn(0.4f, 2.6f)
+        val r = (p shr 16 and 255) * ratio
+        val g = (p shr 8 and 255) * ratio
+        val b = (p and 255) * ratio
+        val gray = r * 0.213f + g * 0.715f + b * 0.072f
+        // Pale colors gain more than strong ones, so skin and flowers don't glare.
+        val top = maxOf(r, g, b)
+        val vivid = 1 + 0.22f * strength * (1 - (top - minOf(r, g, b)) / (top + 1))
+        fun channel(v: Float) = (gray + (v - gray) * vivid + 0.5f).toInt().coerceIn(0, 255)
+        return (p and (0xFF shl 24)) or (channel(r) shl 16) or (channel(g) shl 8) or channel(b)
+    }
 }
 
 /** Unsharp mask on brightness only, so edges get crisper without colored fringes. */
@@ -161,6 +207,27 @@ object CropMath {
 object PhotoOps {
     fun colored(photo: Bitmap, matrix: FloatArray): Bitmap = copyWith(photo.width, photo.height) {
         drawBitmap(photo, 0f, 0f, Paint().apply { colorFilter = ColorMatrixColorFilter(matrix) })
+    }
+
+    /** Automatic light, depth and color; [strength] about 0.7. */
+    fun toned(photo: Bitmap, strength: Float): Bitmap {
+        val small = small(photo, 256)
+        val curve = ToneCurve(
+            IntArray(small.width * small.height).also { small.getPixels(it, 0, small.width, 0, 0, small.width, small.height) },
+            small.width, small.height, strength,
+        )
+        val w = photo.width
+        val h = photo.height
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val strip = 128
+        val rows = IntArray(w * strip)
+        for (y in 0 until h step strip) {
+            val n = min(strip, h - y)
+            photo.getPixels(rows, 0, w, 0, y, w, n)
+            curve.apply(rows, n, y, w, h)
+            out.setPixels(rows, 0, w, 0, y, w, n)
+        }
+        return out
     }
 
     fun sharpened(photo: Bitmap, amount: Float): Bitmap {

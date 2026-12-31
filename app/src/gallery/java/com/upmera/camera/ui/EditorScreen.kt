@@ -116,6 +116,7 @@ fun EditorScreen(uri: Uri, onClose: () -> Unit, onSaved: (Uri) -> Unit) {
     var busy by remember { mutableStateOf<String?>(null) }
     var job by remember { mutableStateOf<Job?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
+    var failed by remember { mutableStateOf(false) }
     /** The original while the photo is held down. */
     var holding by remember { mutableStateOf(false) }
     var comparing by remember { mutableStateOf(false) }
@@ -142,29 +143,29 @@ fun EditorScreen(uri: Uri, onClose: () -> Unit, onSaved: (Uri) -> Unit) {
     fun run(label: String, block: suspend () -> Unit) {
         busy = label
         message = null
+        failed = false
         job = scope.launch {
             try {
                 block()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                message = "처리하지 못했어요 (${e.javaClass.simpleName})"
+                android.util.Log.w("Editor", label, e)
+                message = "처리하지 못했어요 (${e.javaClass.simpleName}: ${e.message?.take(80)})"
+                failed = true
             } catch (e: OutOfMemoryError) {
-                message = "메모리가 부족해요"
+                message = "메모리가 부족해요. 다른 앱을 닫고 다시 해 주세요"
+                failed = true
             } finally {
                 busy = null
             }
         }
     }
 
-    fun apply(label: String, edit: (Bitmap) -> Bitmap) {
-        val source = photo ?: return
-        run(label) { commit(withContext(Dispatchers.Default) { edit(source) }) }
-    }
-
     fun enhance() {
         val source = photo ?: return
         run("화질을 개선하는 중… 0%") {
+            val started = android.os.SystemClock.elapsedRealtime()
             commit(
                 withContext(Dispatchers.Default) {
                     PhotoEnhancer(context).enhance(source) { p ->
@@ -175,7 +176,8 @@ fun EditorScreen(uri: Uri, onClose: () -> Unit, onSaved: (Uri) -> Unit) {
             )
             comparing = true
             withLast = undo.size > 1
-            message = "화질을 개선했어요. 선을 좌우로 밀어 비교하고, 두 손가락으로 확대해 보세요"
+            val seconds = (android.os.SystemClock.elapsedRealtime() - started) / 1000
+            message = "화질을 개선했어요 (${seconds}초). 선을 좌우로 밀어 비교하고, 두 손가락으로 확대해 보세요"
         }
     }
 
@@ -240,7 +242,8 @@ fun EditorScreen(uri: Uri, onClose: () -> Unit, onSaved: (Uri) -> Unit) {
                 message ?: if (comparing && (undo.lastOrNull()?.shape.takeIf { withLast } ?: 0) != shape) "사진 모양이 바뀌어서 이전과 이후를 따로 보여줘요"
                 else if (comparing) "선을 좌우로 밀어 비교하고, 두 손가락으로 확대해 보세요"
                 else if (changed) "'전후 비교'를 누르거나 사진을 누르고 있으면 비교할 수 있어요" else "도구를 고르세요. 원본 사진은 바뀌지 않아요",
-                color = Faint, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                color = if (failed && message != null) Color(0xFFFF8A65) else Faint, fontSize = 13.sp,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
             )
             val ready = photo != null && busy == null
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 6.dp)) {
@@ -248,10 +251,12 @@ fun EditorScreen(uri: Uri, onClose: () -> Unit, onSaved: (Uri) -> Unit) {
                 ActionButton(Icons.Filled.Deblur, "선명하게", enabled = ready) { tool = Tool.SHARPEN }
                 ActionButton(Icons.Filled.AutoFixHigh, "지우기", enabled = ready) { tool = Tool.ERASE }
                 ActionButton(Icons.Filled.AutoAwesome, "자동 보정", enabled = ready) {
-                    apply("보정하는 중…") { b ->
-                        val s = PhotoOps.small(b, 256)
-                        val pixels = IntArray(s.width * s.height).also { s.getPixels(it, 0, s.width, 0, 0, s.width, s.height) }
-                        PhotoOps.colored(b, ColorMath.of(ColorMath.auto(pixels)))
+                    val source = photo ?: return@ActionButton
+                    run("보정하는 중…") {
+                        commit(withContext(Dispatchers.Default) { PhotoOps.toned(source, 0.7f) })
+                        comparing = true
+                        withLast = undo.size > 1
+                        message = "자동 보정했어요. 선을 좌우로 밀어 비교해 보세요"
                     }
                 }
                 ActionButton(Icons.Filled.Crop, "자르기·회전", enabled = ready) { tool = Tool.CROP }

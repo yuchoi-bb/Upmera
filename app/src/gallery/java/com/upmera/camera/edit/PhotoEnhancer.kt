@@ -27,6 +27,7 @@ class PhotoEnhancer(private val context: Context) {
         val base = resized(photo, w * scale, h * scale)
         val out = Bitmap.createBitmap(w * scale, h * scale, Bitmap.Config.ARGB_8888)
 
+        val keep = if (w < photo.width) KEEP_BIG else KEEP
         val step = EnhanceMath.STEP
         val columns = (w + step - 1) / step
         val tiles = columns * ((h + step - 1) / step)
@@ -41,7 +42,7 @@ class PhotoEnhancer(private val context: Context) {
             thread(name = "enhance-$it") {
                 try {
                     interpreter().use { net ->
-                        val worker = Worker(net, work, base, out, scale)
+                        val worker = Worker(net, work, base, out, scale, keep)
                         while (failure.get() == null) {
                             val i = next.getAndIncrement()
                             if (i >= tiles) break
@@ -55,12 +56,16 @@ class PhotoEnhancer(private val context: Context) {
             }
         }.forEach { it.join() }
         failure.get()?.let { throw it }
-        return out
+        // Less noise alone hardly shows at screen size: finish with some depth and crisp edges.
+        val toned = PhotoOps.toned(out, 0.45f)
+        out.recycle()
+        return PhotoOps.sharpened(toned, 0.7f).also { toned.recycle() }
     }
 
     /** One thread's network and buffers. */
     private inner class Worker(
         private val net: Interpreter, private val work: Bitmap, private val base: Bitmap, private val out: Bitmap, private val scale: Int,
+        private val keep: Float,
     ) {
         private val tile = EnhanceMath.TILE
         private val side = EnhanceMath.STEP * scale
@@ -87,7 +92,7 @@ class PhotoEnhancer(private val context: Context) {
             outputBuffer.asFloatBuffer().get(output)
 
             readClamped(base, x * scale, y * scale, side, basePixels)
-            val result = EnhanceMath.compose(input, output, basePixels, scale, KEEP)
+            val result = EnhanceMath.compose(input, output, basePixels, scale, keep)
             val cw = minOf(side, out.width - x * scale)
             val ch = minOf(side, out.height - y * scale)
             out.setPixels(result, 0, side, x * scale, y * scale, cw, ch)
@@ -125,5 +130,8 @@ class PhotoEnhancer(private val context: Context) {
     private companion object {
         /** Share of the original picture kept for natural texture. */
         const val KEEP = 0.25f
+
+        /** Big photos are worked on at half size, so more of the original's fine detail is needed. */
+        const val KEEP_BIG = 0.45f
     }
 }

@@ -2,7 +2,6 @@ package com.upmera.camera.ui
 
 import android.Manifest
 import android.net.Uri
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -13,20 +12,17 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -39,23 +35,19 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -116,7 +108,7 @@ private fun CleanupContent(store: CleanupStore, items: List<GalleryItem>, onTras
     val askNotify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
     if (showBlurry) {
-        BlurryScreen(blurry, onTrash, onKeep = { store.keepBlurry(it) }, onClose = { showBlurry = false })
+        BlurryScreen(blurry, onTrash, onKeep = { store.keepBlurry(it) }, onUnkeep = { store.unkeepBlurry(it) }, onClose = { showBlurry = false })
         return
     }
     openDay?.let { day ->
@@ -308,74 +300,42 @@ private fun DayScreen(day: DayCleanup, onTrash: (List<GalleryItem>) -> Unit, onK
     }
 
     viewing?.let { uri ->
-        val group = day.groups.firstOrNull { g -> g.items.any { it.uri == uri } }
-        if (group == null) { viewing = null; return@let }
-        BigView(
-            group.items, uri,
-            remark = { shown -> group.items.indexOf(shown).let { if (it == group.best) "추천" else group.notes.getOrNull(it) } },
+        val context = LocalContext.current
+        val upTrashes = remember { GalleryPrefs(context).swipeUpTrashes }
+        val groupOf = { shown: GalleryItem -> day.groups.first { shown in it.items } }
+        SwipeReview(
+            day.groups.flatMap { it.items }, uri, upTrashes, keepLabel = "남기기",
+            title = { shown ->
+                val g = groupOf(shown)
+                val i = g.items.indexOf(shown)
+                val remark = if (i == g.best) "추천" else g.notes.getOrNull(i)
+                (if (day.groups.size > 1) "묶음 ${day.groups.indexOf(g) + 1}/${day.groups.size} · " else "") +
+                    "${i + 1} / ${g.items.size}" + (remark?.let { " · $it" } ?: "")
+            },
+            strip = { groupOf(it).items },
+            trashed = { it.uri in ticked },
+            decide = { shown, trash ->
+                val oldKeep = keep
+                val oldDrop = drop
+                tick(shown, trash);
+                { keep = oldKeep; drop = oldDrop }
+            },
             onClose = { viewing = null },
-        ) { shown ->
-            val on = shown.uri in ticked
-            Choice("남기기", !on, Modifier.weight(1f)) { tick(shown, false) }
-            Choice("버리기", on, Modifier.weight(1f)) { tick(shown, true) }
-        }
-    }
-}
-
-/** One of two answers; the current one is filled. */
-@Composable
-private fun Choice(label: String, chosen: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    if (chosen) Button(onClick, modifier) { Text("✓ $label") } else OutlinedButton(onClick, modifier) { Text(label) }
-}
-
-/**
- * Photos of a cleanup list full screen: swipe between them, zoom with two fingers or a
- * double tap. [remark] stands next to the position; [buttons] decide about the shown photo.
- */
-@Composable
-private fun BigView(
-    items: List<GalleryItem>,
-    start: Uri,
-    remark: (GalleryItem) -> String?,
-    onClose: () -> Unit,
-    buttons: @Composable RowScope.(GalleryItem) -> Unit,
-) {
-    val scope = rememberCoroutineScope()
-    val latest by rememberUpdatedState(items)
-    val pager = rememberPagerState(items.indexOfFirst { it.uri == start }.coerceAtLeast(0)) { latest.size }
-    var zoomed by remember { mutableStateOf(false) }
-    LaunchedEffect(pager.settledPage) { zoomed = false }
-    LaunchedEffect(items.isEmpty()) { if (items.isEmpty()) onClose() }
-    val page = pager.currentPage.coerceAtMost(items.lastIndex)
-    val item = items.getOrNull(page) ?: return
-    BackHandler(onBack = onClose)
-    Surface(Modifier.fillMaxSize(), color = Color.Black) {
-        Column(Modifier.fillMaxSize().systemBarsPadding()) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                BackButton(onClose)
-                Column(Modifier.weight(1f)) {
-                    Text("${page + 1} / ${items.size}" + (remark(item)?.let { " · $it" } ?: ""), color = Color.White, fontWeight = FontWeight.SemiBold)
-                    Text(GalleryText.time(item.takenAt), color = Faint, fontSize = 12.sp)
-                }
-            }
-            HorizontalPager(
-                pager, Modifier.weight(1f).fillMaxWidth().clipToBounds(),
-                key = { latest.getOrNull(it)?.uri?.toString() ?: it },
-                beyondViewportPageCount = 1, pageSpacing = 12.dp, userScrollEnabled = !zoomed,
-            ) { i ->
-                latest.getOrNull(i)?.let { shown ->
-                    ViewerPage(shown, active = i == pager.currentPage, onZoomed = { if (i == pager.currentPage) zoomed = it }, onTap = {}, onPlay = {})
-                }
-            }
-            if (items.size > 1) Filmstrip(items, page) { scope.launch { pager.scrollToPage(it) } }
-            Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { buttons(item) }
-        }
+        )
     }
 }
 
 /** Photos with nothing sharp. None is ticked at first: only a look can tell a failed photo from a wanted one. */
 @Composable
-private fun BlurryScreen(items: List<GalleryItem>, onTrash: (List<GalleryItem>) -> Unit, onKeep: (Set<String>) -> Unit, onClose: () -> Unit) {
+private fun BlurryScreen(
+    items: List<GalleryItem>,
+    onTrash: (List<GalleryItem>) -> Unit,
+    onKeep: (Set<String>) -> Unit,
+    onUnkeep: (GalleryItem) -> Unit,
+    onClose: () -> Unit,
+) {
+    /** Marked as fine while looking through them; only for showing the choice. */
+    var fine by remember { mutableStateOf<Set<Uri>>(emptySet()) }
     var ticked by remember { mutableStateOf<Set<Uri>>(emptySet()) }
     var viewing by remember { mutableStateOf<GalleryItem?>(null) }
     val chosen = items.filter { it.uri in ticked }
@@ -387,13 +347,17 @@ private fun BlurryScreen(items: List<GalleryItem>, onTrash: (List<GalleryItem>) 
             return@ExtraScreen
         }
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("사진을 누르면 크게 보고, 동그라미를 누르면 버릴 사진으로 골라요.", color = Faint, fontSize = 13.sp, modifier = Modifier.weight(1f))
+            Text("사진을 누르면 크게 보고, 동그라미를 누르면 버릴 사진으로 골라요. 꾹 누른 채 밀면 여러 장을 골라요.", color = Faint, fontSize = 13.sp, modifier = Modifier.weight(1f))
             TextButton(onClick = { ticked = if (chosen.size == items.size) emptySet() else items.map { it.uri }.toSet() }) {
                 Text(if (chosen.size == items.size) "모두 해제" else "모두 고르기")
             }
         }
+        val grid = rememberLazyGridState()
+        val uris = items.map { it.uri }
         LazyVerticalGrid(
-            GridCells.Fixed(3), Modifier.weight(1f).fillMaxWidth(),
+            GridCells.Fixed(3),
+            Modifier.weight(1f).fillMaxWidth().then(dragSelect(grid, uris.map { it.toString() }, uris, ticked) { ticked = it }),
+            state = grid,
             horizontalArrangement = Arrangement.spacedBy(2.dp), verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             items(items, key = { it.uri.toString() }) { item ->
@@ -417,11 +381,32 @@ private fun BlurryScreen(items: List<GalleryItem>, onTrash: (List<GalleryItem>) 
     }
 
     viewing?.let { first ->
-        BigView(items, first.uri, remark = { "흐림" }, onClose = { viewing = null }) { shown ->
-            val on = shown.uri in ticked
-            // Leaves the list, so the next photo comes up.
-            OutlinedButton(onClick = { ticked = ticked - shown.uri; onKeep(setOf(shown.uri.toString())) }, modifier = Modifier.weight(1f)) { Text("괜찮은 사진") }
-            Choice("버리기", on, Modifier.weight(1f)) { flip(shown) }
-        }
+        val context = LocalContext.current
+        val upTrashes = remember { GalleryPrefs(context).swipeUpTrashes }
+        val all = remember { items }
+        SwipeReview(
+            all, first.uri, upTrashes, keepLabel = "괜찮은 사진",
+            title = { "${all.indexOf(it) + 1} / ${all.size} · 흐림" },
+            strip = { all },
+            trashed = { if (it.uri in ticked) true else if (it.uri in fine) false else null },
+            decide = { shown, trash ->
+                val oldTicked = ticked
+                val wasFine = shown.uri in fine
+                if (trash) {
+                    ticked = ticked + shown.uri
+                    if (wasFine) { fine = fine - shown.uri; onUnkeep(shown) }
+                } else {
+                    ticked = ticked - shown.uri
+                    fine = fine + shown.uri
+                    onKeep(setOf(shown.uri.toString()))
+                };
+                {
+                    ticked = oldTicked
+                    if (wasFine) { fine = fine + shown.uri; onKeep(setOf(shown.uri.toString())) }
+                    else if (!trash) { fine = fine - shown.uri; onUnkeep(shown) }
+                }
+            },
+            onClose = { viewing = null; fine = emptySet() },
+        )
     }
 }

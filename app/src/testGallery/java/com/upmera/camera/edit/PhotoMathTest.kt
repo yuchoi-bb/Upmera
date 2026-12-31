@@ -58,12 +58,39 @@ class PhotoMathTest {
         for (c in 0..2) { assertEquals(m[c], m[5 + c], 1e-5f); assertEquals(m[c], m[10 + c], 1e-5f) }
     }
 
+    private fun toned(w: Int, h: Int, v: (Int, Int) -> Int): Pair<IntArray, IntArray> {
+        val before = IntArray(w * h) { gray(v(it % w, it / w)) }
+        val after = before.copyOf().also { ToneCurve(before, w, h, 0.7f).apply(it, h, 0, w, h) }
+        return before to after
+    }
+
+    private fun meanOf(p: IntArray) = p.map { it and 255 }.average()
+
     @Test
-    fun autoBrightensADarkDullPhoto() {
-        val a = ColorMath.auto(IntArray(1000) { gray(20 + it % 120) })
-        assertTrue("$a", a.brightness > 0.1f && a.contrast > 0.1f)
-        val fine = ColorMath.auto(IntArray(2560) { gray(it % 256) })
-        assertTrue("$fine", abs(fine.brightness) < 0.05f && fine.contrast < 0.05f)
+    fun autoCorrectionShowsOnABalancedPhoto() {
+        // Full range already: the earlier version left such photos as they were.
+        val (before, after) = toned(120, 90) { x, y -> (x * 255 / 119 + (if (y / 6 % 2 == 0) 20 else -20)).coerceIn(0, 255) }
+        assertTrue(before.indices.map { abs((before[it] and 255) - (after[it] and 255)) }.average() > 5)
+        assertTrue("grays stay gray", after.all { (it and 255) == (it shr 8 and 255) && (it and 255) == (it shr 16 and 255) })
+        assertTrue(abs(meanOf(before) - meanOf(after)) < 25)
+    }
+
+    @Test
+    fun autoCorrectionBrightensADarkPhotoAndDoesNotBurnABrightOne() {
+        val (dark, better) = toned(100, 80) { x, y -> 15 + (x + y) % 70 }
+        assertTrue(meanOf(better) > meanOf(dark) + 12)
+        val (_, bright) = toned(100, 80) { x, y -> 180 + (x + y) % 60 }
+        assertTrue(bright.count { it and 255 >= 254 } < bright.size / 5)
+    }
+
+    @Test
+    fun correctingInStripsGivesTheSamePicture() {
+        val w = 60; val h = 50
+        val p = IntArray(w * h) { gray((it * 7 + it / w * 3) % 230) }
+        val curve = ToneCurve(p, w, h, 0.7f)
+        val whole = p.copyOf().also { curve.apply(it, h, 0, w, h) }
+        val part = p.copyOfRange(w * 20, w * 35).also { curve.apply(it, 15, 20, w, h) }
+        assertArrayEquals(whole.copyOfRange(w * 20, w * 35), part)
     }
 
     @Test

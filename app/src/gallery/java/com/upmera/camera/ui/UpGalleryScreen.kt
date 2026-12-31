@@ -17,10 +17,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -86,6 +84,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -300,6 +300,7 @@ fun UpGalleryScreen(onClose: () -> Unit, onCamera: () -> Unit, openCleanup: Int 
                         state = if (tab == GalleryTab.PHOTOS && search == null) photosGrid else remember(tab, album, search) { LazyGridState() },
                         onOpen = { viewing = it.uri },
                         onSelect = { picked -> selected = if (picked.all { it in selected }) selected - picked.toSet() else selected + picked },
+                        onSelection = { selected = it },
                     )
                 }
             }
@@ -397,14 +398,18 @@ private fun PhotoGrid(
     state: LazyGridState,
     onOpen: (GalleryItem) -> Unit,
     onSelect: (List<Uri>) -> Unit,
+    onSelection: (Set<Uri>) -> Unit,
 ) {
     val days = remember(items) { items.groupBy { it.day }.toList() }
+    // In the order shown, which is by day.
+    val uris = remember(days) { days.flatMap { (_, list) -> list.map { it.uri } } }
+    val keys = remember(uris) { uris.map { it.toString() } }
     LazyVerticalGrid(
         columns = GridCells.Fixed(columns),
         state = state,
         horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().then(dragSelect(state, keys, uris, selected, onSelection)),
     ) {
         days.forEach { (day, list) ->
             item(key = "day $day", span = { GridItemSpan(maxLineSpan) }, contentType = "day") {
@@ -503,10 +508,10 @@ internal fun BackButton(onClick: () -> Unit) {
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun Thumbnail(item: GalleryItem, selecting: Boolean, checked: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
-    Box(Modifier.aspectRatio(1f).combinedClickable(onClick = onClick, onLongClick = onLongClick)) {
+    // Holding is handled by the whole grid (see dragSelect); this is for screen readers.
+    Box(Modifier.aspectRatio(1f).clickable(onClick = onClick).semantics { onLongClick("선택") { onLongClick(); true } }) {
         ThumbnailImage(item, Modifier.fillMaxSize())
         if (item.video) {
             Row(Modifier.align(Alignment.BottomStart).padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
