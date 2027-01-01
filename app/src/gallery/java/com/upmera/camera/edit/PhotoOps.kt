@@ -21,16 +21,6 @@ data class Adjust(
     val warmth: Float = 0f,
 )
 
-enum class PhotoFilter(val label: String, val matrix: FloatArray) {
-    NONE("원본", ColorMath.IDENTITY),
-    VIVID("생생하게", ColorMath.of(Adjust(contrast = 0.12f, saturation = 0.35f))),
-    WARM("따뜻하게", ColorMath.of(Adjust(brightness = 0.03f, saturation = 0.08f, warmth = 0.45f))),
-    COOL("시원하게", ColorMath.of(Adjust(brightness = 0.03f, warmth = -0.45f))),
-    SOFT("부드럽게", ColorMath.of(Adjust(brightness = 0.1f, contrast = -0.18f, saturation = -0.1f))),
-    FILM("필름", ColorMath.of(Adjust(brightness = 0.04f, contrast = -0.1f, saturation = -0.3f, warmth = 0.3f))),
-    MONO("흑백", ColorMath.of(Adjust(contrast = 0.08f, saturation = -1f))),
-}
-
 /** 4×5 color matrices (row by row, offsets in 0..255) as Android uses them. */
 object ColorMath {
     val IDENTITY = floatArrayOf(1f, 0f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 1f, 0f)

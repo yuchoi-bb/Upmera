@@ -83,7 +83,6 @@ import com.upmera.camera.edit.CropMath
 import com.upmera.camera.edit.CropRect
 import com.upmera.camera.edit.PhotoEnhancer
 import com.upmera.camera.edit.PhotoFiles
-import com.upmera.camera.edit.PhotoFilter
 import com.upmera.camera.edit.PhotoOps
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -276,7 +275,7 @@ fun EditorScreen(uri: Uri, onClose: () -> Unit, onSaved: (Uri) -> Unit) {
         Tool.SHARPEN -> SharpenTool(current, onClose = { tool = null }, onDone = ::commit)
         Tool.CROP -> CropTool(current, onClose = { tool = null }, onDone = { commit(it, reshaped = true) })
         Tool.ADJUST -> AdjustTool(current, onClose = { tool = null }, onDone = ::commit)
-        Tool.FILTER -> FilterTool(current, onClose = { tool = null }, onDone = ::commit)
+        Tool.FILTER -> LookTool(current, onClose = { tool = null }, onDone = ::commit)
         Tool.STRAIGHTEN -> StraightenTool(current, onClose = { tool = null }, onDone = { commit(it, reshaped = true) })
         Tool.BLUR -> BlurTool(current, onClose = { tool = null }, onDone = ::commit)
         Tool.MARKUP -> MarkupTool(current, onClose = { tool = null }, onDone = ::commit)
@@ -396,27 +395,6 @@ private fun AdjustTool(photo: Bitmap, onClose: () -> Unit, onDone: (Bitmap) -> U
             LabeledSlider("대비", a.contrast, -1f..1f, percent) { a = a.copy(contrast = it) }
             LabeledSlider("채도", a.saturation, -1f..1f, percent) { a = a.copy(saturation = it) }
             LabeledSlider("색온도", a.warmth, -1f..1f, percent) { a = a.copy(warmth = it) }
-        },
-    )
-}
-
-@Composable
-private fun FilterTool(photo: Bitmap, onClose: () -> Unit, onDone: (Bitmap) -> Unit) {
-    var filter by remember { mutableStateOf(PhotoFilter.NONE) }
-    val small = remember(photo) { PhotoOps.small(photo, 200) }
-    ToolFrame(
-        "필터", filter != PhotoFilter.NONE, edit = { PhotoOps.colored(photo, filter.matrix) }, onClose, onDone,
-        picture = { Tinted(photo, filter.matrix, Modifier.fillMaxSize()) },
-        compare = { CompareView(photo, photo, afterFilter = tint(filter.matrix)) },
-        controls = {
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PhotoFilter.entries.forEach { f ->
-                    Column(Modifier.clickable { filter = f }, horizontalAlignment = Alignment.CenterHorizontally) {
-                        Tinted(small, f.matrix, Modifier.size(68.dp).clip(RoundedCornerShape(10.dp)), ContentScale.Crop)
-                        Text(f.label, color = if (f == filter) Accent else Color.White, fontSize = 12.sp)
-                    }
-                }
-            }
         },
     )
 }

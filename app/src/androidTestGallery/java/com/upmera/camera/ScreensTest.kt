@@ -9,6 +9,10 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -169,6 +173,36 @@ class ScreensTest {
         rule.onNodeWithText("저장").assertIsEnabled()
     }
 
+    /** The little pictures and the big preview really show the filter, not just its name. */
+    @Test
+    fun filterPreviewsAppear() {
+        val uri = file("scene.jpg", scene())
+        rule.setContent { UpmeraTheme { EditorScreen(uri, {}, {}) } }
+        rule.waitUntil(180_000) { runCatching { rule.onNodeWithText("선명하게").assertIsEnabled() }.isSuccess }
+        for (side in listOf(180, 1280)) {
+            val photo = Bitmap.createBitmap(side, side * 3 / 4, Bitmap.Config.ARGB_8888)
+            val t = System.currentTimeMillis()
+            com.upmera.camera.edit.Looks.apply(photo, com.upmera.camera.edit.Looks.all[16], 1f)
+            println("UPMERA $side px in ${System.currentTimeMillis() - t} ms")
+        }
+        rule.onNodeWithText("필터").performScrollTo().performClick()
+        fun thumb(name: String) = rule.onNodeWithText(name).captureToImage().asAndroidBitmap().let { it.getPixel(it.width / 2, it.width / 5) }
+        /** Pictures can't be taken inside waitUntil. */
+        fun eventually(what: String, check: () -> Boolean) {
+            val started = System.currentTimeMillis()
+            // A busy emulator may take longer for a picture than the test library waits.
+            while (!runCatching(check).getOrDefault(false)) { if (System.currentTimeMillis() - started > 60_000) throw AssertionError(what); Thread.sleep(300) }
+            println("UPMERA $what after ${System.currentTimeMillis() - started} ms")
+        }
+        eventually("thumbs") { Color.green(thumb("벚꽃")) > 90 }
+        val rows = rule.onAllNodes(hasScrollToIndexAction())
+        rows[rows.fetchSemanticsNodes().size - 1].performScrollToNode(hasText("단풍"))
+        rule.onNodeWithText("단풍").performClick()
+        eventually("preview") { rule.onRoot().captureToImage().asAndroidBitmap().let { b -> b.getPixel(b.width / 4, b.height / 3).let { Color.red(it) > 80 } } }
+        eventually("autumn thumb") { thumb("단풍").let { Color.red(it) > 80 } }
+        shot("looks_shown")
+    }
+
     @Test
     fun cropTurnAndFlip() {
         val photo = scene()
@@ -203,7 +237,22 @@ class ScreensTest {
                     rule.onNodeWithText("1:1").performScrollTo().performClick()
                     shot("crop")
                 }
-                "필터" -> rule.onNodeWithText("흑백").performScrollTo().performClick()
+                "필터" -> {
+                    rule.onNodeWithText("벚꽃").assertExists() // spring comes first
+                    shot("looks")
+                    val rows = rule.onAllNodes(hasScrollToIndexAction())
+                    val n = rows.fetchSemanticsNodes().size
+                    rows[n - 2].performScrollToNode(hasText("가을"))
+                    rule.onNodeWithText("가을").performClick()
+                    rule.waitForIdle()
+                    rule.onNodeWithText("단풍").assertIsDisplayed().performClick()
+                    rule.waitForIdle()
+                    shot("looks_autumn")
+                    rows[n - 1].performScrollToNode(hasText("흑백"))
+                    rule.onNodeWithText("흑백").performClick()
+                    rule.waitForIdle()
+                    rule.onNodeWithText("기본").assertIsSelected() // the plain ones are at the far right
+                }
                 "밝기·색" -> rule.onNodeWithText("밝기").assertExists()
             }
             shot("tool_${tool.take(2)}")

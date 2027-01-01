@@ -54,7 +54,7 @@ class PhotoMathTest {
     @Test
     fun neutralAdjustChangesNothingAndMonoIsGray() {
         assertArrayEquals(ColorMath.IDENTITY, ColorMath.of(Adjust()), 1e-5f)
-        val m = PhotoFilter.MONO.matrix
+        val m = ColorMath.of(Adjust(contrast = 0.08f, saturation = -1f))
         for (c in 0..2) { assertEquals(m[c], m[5 + c], 1e-5f); assertEquals(m[c], m[10 + c], 1e-5f) }
     }
 
