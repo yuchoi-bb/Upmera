@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.Deblur
 import androidx.compose.material.icons.filled.Draw
 import androidx.compose.material.icons.filled.FilterVintage
 import androidx.compose.material.icons.filled.HighQuality
+import androidx.compose.material.icons.filled.Transform
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -95,7 +96,7 @@ import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-private enum class Tool { ERASE, SHARPEN, CROP, ADJUST, FILTER, BLUR, MARKUP }
+private enum class Tool { ERASE, SHARPEN, CROP, ADJUST, FILTER, BLUR, MARKUP, STRAIGHTEN }
 
 /** How many earlier versions are kept for undo (each up to ~50 MB). */
 private const val MAX_UNDO = 3
@@ -260,6 +261,7 @@ fun EditorScreen(uri: Uri, onClose: () -> Unit, onSaved: (Uri) -> Unit) {
                     }
                 }
                 ActionButton(Icons.Filled.Crop, "자르기·회전", enabled = ready) { tool = Tool.CROP }
+                ActionButton(Icons.Filled.Transform, "기울기 펴기", enabled = ready) { tool = Tool.STRAIGHTEN }
                 ActionButton(Icons.Filled.Tune, "밝기·색", enabled = ready) { tool = Tool.ADJUST }
                 ActionButton(Icons.Filled.FilterVintage, "필터", enabled = ready) { tool = Tool.FILTER }
                 ActionButton(Icons.Filled.BlurOn, "배경 흐리게", enabled = ready) { tool = Tool.BLUR }
@@ -275,6 +277,7 @@ fun EditorScreen(uri: Uri, onClose: () -> Unit, onSaved: (Uri) -> Unit) {
         Tool.CROP -> CropTool(current, onClose = { tool = null }, onDone = { commit(it, reshaped = true) })
         Tool.ADJUST -> AdjustTool(current, onClose = { tool = null }, onDone = ::commit)
         Tool.FILTER -> FilterTool(current, onClose = { tool = null }, onDone = ::commit)
+        Tool.STRAIGHTEN -> StraightenTool(current, onClose = { tool = null }, onDone = { commit(it, reshaped = true) })
         Tool.BLUR -> BlurTool(current, onClose = { tool = null }, onDone = ::commit)
         Tool.MARKUP -> MarkupTool(current, onClose = { tool = null }, onDone = ::commit)
         null -> Unit

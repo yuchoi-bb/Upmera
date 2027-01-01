@@ -135,6 +135,40 @@ class ScreensTest {
         assertTrue(rule.runOnUiThread<Boolean> { !updater.isHeld })
     }
 
+    /** A tiled wall taken from above: the tool straightens it by itself, and the pixels say so. */
+    @Test
+    fun straightensATiledWall() {
+        val w = 900; val h = 1200
+        val wall = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { b ->
+            Canvas(b).apply {
+                drawColor(Color.rgb(120, 110, 105))
+                val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; strokeWidth = 8f }
+                // Uprights that come together towards the bottom, as seen by a phone tilted down.
+                for (i in -4..4) { val x = w / 2f + i * 150f; drawLine(x + i * 14f, 0f, x - i * 14f, h.toFloat(), p) }
+                for (i in 1..5) drawLine(0f, i * 200f, w.toFloat(), i * 200f, p)
+            }
+        }
+        val uri = file("wall.jpg", wall)
+        rule.setContent { UpmeraTheme { EditorScreen(uri, {}, {}) } }
+        rule.waitUntil(180_000) { runCatching { rule.onNodeWithText("선명하게").assertIsEnabled() }.isSuccess }
+        rule.onNodeWithText("기울기 펴기").performScrollTo().performClick()
+        waitForText("줄에 맞춰 폈어요")
+        shot("straighten")
+        val t = com.upmera.camera.edit.Straighten.find(wall)!!
+        assertTrue("$t", t.pitch in -14f..-4f && kotlin.math.abs(t.yaw) < 1f && kotlin.math.abs(t.roll) < 0.5f)
+        val out = com.upmera.camera.edit.Straighten.apply(wall, t)
+        assertEquals(w to h, out.width to out.height)
+        // Every upright crosses the top and the bottom at the same place.
+        fun whites(y: Int) = (1 until w).filter { Color.red(out.getPixel(it, y)) > 180 && Color.red(out.getPixel(it - 1, y)) <= 180 }
+        val rows = listOf(40, 700, 1160).map { y -> (y..y + 30 step 10).map(::whites).first { it.size in 4..8 } }
+        assertEquals("$rows", rows[0].size, rows[2].size)
+        rows[0].zip(rows[2]).forEach { (a, b) -> assertTrue("$rows", kotlin.math.abs(a - b) < 9) }
+        for ((x, y) in listOf(0 to 0, w - 1 to 0, 0 to h - 1, w - 1 to h - 1)) assertEquals(255, Color.alpha(out.getPixel(x, y)))
+        rule.onNodeWithText("적용").performClick()
+        rule.waitUntil(60_000) { rule.onAllNodes(hasText("적용")).fetchSemanticsNodes().isEmpty() }
+        rule.onNodeWithText("저장").assertIsEnabled()
+    }
+
     @Test
     fun cropTurnAndFlip() {
         val photo = scene()
