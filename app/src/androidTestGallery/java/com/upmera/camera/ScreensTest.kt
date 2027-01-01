@@ -72,6 +72,14 @@ class ScreensTest {
         File(dir, "$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
+    /** Actions that only note which photos would be thrown away, instead of Android asking. */
+    private fun actions(onTrash: (List<GalleryItem>) -> Unit): GalleryActions {
+        val library = MediaLibrary(rule.activity)
+        return object : GalleryActions(rule.activity, { _, _ -> }, library) {
+            override fun trash(items: List<GalleryItem>, on: Boolean, cleaned: Boolean) = onTrash(items)
+        }
+    }
+
     private fun waitForText(text: String) =
         rule.waitUntil(180_000) { rule.onAllNodes(hasText(text, substring = true)).fetchSemanticsNodes().isNotEmpty() }
 
@@ -312,7 +320,7 @@ class ScreensTest {
         rule.setContent {
             UpmeraTheme {
                 if (video.value) com.upmera.camera.ui.FaceVideoScreen(items, picked = true, {}, {})
-                else com.upmera.camera.ui.CleanupScreen(items, {}, {})
+                else com.upmera.camera.ui.CleanupScreen(items, actions {}, {})
             }
         }
         waitForText("사진 4장")
@@ -342,6 +350,70 @@ class ScreensTest {
             shot("trash")
         } finally {
             rule.activity.contentResolver.delete(mine.uri, null, null)
+        }
+    }
+
+    @Test
+    fun turningAPhotoKeepsItsDayAndUpdatesItsPicture() {
+        val library = MediaLibrary(rule.activity)
+        assertEquals(0, library.copy(listOf(GalleryItem(file("r.jpg", scene()), "image/jpeg", false, "r.jpg")), "Pictures/UpmeraTurn/"))
+        val before = library.load().first { it.folder == "Pictures/UpmeraTurn/" }
+        try {
+            Thread.sleep(1_100) // file dates have whole seconds
+            assertEquals(emptyList<GalleryItem>(), library.rotate(listOf(before)) { 90 })
+            val after = library.load().first { it.uri == before.uri }
+            val photo = com.upmera.camera.edit.PhotoFiles.load(rule.activity, after.uri)
+            assertEquals(600 to 800, photo.width to photo.height)
+            // The blue ball was top left; clockwise it goes to the top right.
+            assertTrue(Color.blue(photo.getPixel(540, 60)) > 200)
+            assertEquals(before.day, after.day)
+            assertTrue(after.modified > before.modified)
+            val thumb = rule.activity.contentResolver.loadThumbnail(after.uri, android.util.Size(200, 200), null)
+            assertTrue("${thumb.width}x${thumb.height}", thumb.height > thumb.width)
+            // Once more by 270: back to how it was, now starting from an existing note.
+            assertEquals(emptyList<GalleryItem>(), library.rotate(listOf(after)) { 270 })
+            com.upmera.camera.edit.PhotoFiles.load(rule.activity, after.uri).let {
+                assertEquals(800 to 600, it.width to it.height)
+                assertTrue(Color.blue(it.getPixel(60, 60)) > 200)
+            }
+            assertEquals(listOf(before.copy(video = true)), library.rotate(listOf(before.copy(video = true))) { 90 })
+        } finally {
+            rule.activity.contentResolver.delete(before.uri, null, null)
+        }
+    }
+
+    /** Thrown away while cleaning up: a small line under its day, also when the day has nothing else. */
+    @Test
+    fun cleanedPhotosShowAsASmallBundle() {
+        val library = MediaLibrary(rule.activity)
+        val from = (0..2).map { GalleryItem(file("b$it.jpg", scene(ball = it > 0)), "image/jpeg", false, "b$it.jpg") }
+        assertEquals(0, library.copy(from, "Pictures/UpmeraBundle/"))
+        val mine = library.load().filter { it.folder == "Pictures/UpmeraBundle/" }
+        val prefs = com.upmera.camera.ui.GalleryPrefs(rule.activity)
+        try {
+            mine.take(2).forEach { rule.activity.contentResolver.update(it.uri, android.content.ContentValues().apply { put("is_trashed", 1) }, null, null) }
+            prefs.cleaned = mine.take(2).map { it.uri.toString() }.toSet() + "content://gone"
+            rule.setContent { UpmeraTheme { com.upmera.camera.ui.UpGalleryScreen({}, {}) } }
+            waitForText("정리한 사진 2장")
+            Thread.sleep(3_000)
+            shot("bundle")
+            assertEquals("photos gone for good are forgotten", 2, prefs.cleaned.size)
+            rule.onNodeWithText("정리한 사진 2장").performClick()
+            waitForText("완전히 삭제")
+            waitForText("복원")
+        } finally {
+            prefs.cleaned = emptySet()
+            mine.forEach { rule.activity.contentResolver.delete(it.uri, null, null) }
+        }
+    }
+
+    /** The real network on a real photo; its file must be in place (pushed before the test). */
+    @Test
+    fun findsSidewaysPhotos() {
+        val photo = android.graphics.BitmapFactory.decodeFile("/data/local/tmp/upright.jpg")
+        com.upmera.camera.gallery.OrientationFinder.open(rule.activity).use { finder ->
+            assertEquals(0, finder.fix(photo))
+            assertEquals(270, finder.fix(PhotoOps.turned(photo)))
         }
     }
 
@@ -411,18 +483,19 @@ class ScreensTest {
         try {
             assertEquals(days, mine.map { it.day })
             com.upmera.camera.gallery.CleanupScan.start(rule.activity, onlyCharging = false)
-            rule.waitUntil(120_000) { notices.activeNotifications.isNotEmpty() }
+            rule.waitUntil(500_000) { notices.activeNotifications.isNotEmpty() } // the orientation network is slow on an emulator
             assertTrue(store.records.value.keys.containsAll(days))
             assertTrue(java.time.LocalDate.now() !in store.records.value)
             assertEquals(emptyList<String>(), store.records.value[days[0]]!!.blurry)
             assertEquals(listOf(mine[1].uri.toString()), store.records.value[days[1]]!!.blurry)
-            assertEquals("흐린 사진 1장을 정리할 수 있어요", notices.activeNotifications[0].notification.extras.getString("android.text"))
+            assertTrue(notices.activeNotifications[0].notification.extras.getString("android.text")!!.startsWith("흐린 사진 1장"))
+            assertNotNull(store.records.value[days[0]]!!.turned)
             rule.waitUntil(30_000) {
                 androidx.work.WorkManager.getInstance(rule.activity).getWorkInfosForUniqueWork("similar-photos").get().all { it.state.isFinished }
             }
 
             var trashed: List<GalleryItem> = emptyList()
-            rule.setContent { UpmeraTheme { com.upmera.camera.ui.CleanupScreen(library.load(), { trashed = it }, {}) } }
+            rule.setContent { UpmeraTheme { com.upmera.camera.ui.CleanupScreen(library.load(), actions { trashed = it }, {}) } }
             waitForText("흔들렸거나")
             rule.onNodeWithText("흔들렸거나", substring = true).performClick()
             waitForText("0장 휴지통으로") // nothing is chosen for the user
@@ -469,7 +542,7 @@ class ScreensTest {
             assertEquals(listOf(saved), com.upmera.camera.gallery.CleanupStore.decode(com.upmera.camera.gallery.CleanupStore.encode(listOf(saved))))
 
             var trashed: List<GalleryItem> = emptyList()
-            rule.setContent { UpmeraTheme { com.upmera.camera.ui.CleanupScreen(mine, { trashed = it }, {}) } }
+            rule.setContent { UpmeraTheme { com.upmera.camera.ui.CleanupScreen(mine, actions { trashed = it }, {}) } }
             waitForText("조사를 마쳤어요") // the only past day is known, so nothing is left to do
             waitForText("먼저 정리하면 좋은 날")
             Thread.sleep(2_000)

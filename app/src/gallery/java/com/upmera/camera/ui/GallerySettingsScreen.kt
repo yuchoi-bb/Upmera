@@ -49,6 +49,11 @@ internal class GalleryPrefs(context: Context) {
         get() = prefs.getBoolean("swipe_up_trashes", true)
         set(v) = prefs.edit().putBoolean("swipe_up_trashes", v).apply()
 
+    /** Addresses of photos thrown away while cleaning up, as long as they are in the trash. */
+    var cleaned: Set<String>
+        get() = prefs.getStringSet("cleaned", null)?.toSet() ?: emptySet()
+        set(v) = prefs.edit().putStringSet("cleaned", v).apply()
+
     /** Look for similar photos only while charging. */
     var cleanupCharging: Boolean
         get() = prefs.getBoolean("cleanup_charging", false)
@@ -104,7 +109,7 @@ internal fun GallerySettingsScreen(columns: Int, onColumns: (Int) -> Unit, onClo
                 }
                 val prefs = remember { GalleryPrefs(context) }
                 var upTrashes by remember { mutableStateOf(prefs.swipeUpTrashes) }
-                Section("사진 정리 제스처", "비슷한·흐린 사진을 크게 볼 때 위아래로 밀면 이렇게 해요.") {
+                Section("사진 정리 제스처", "사진 정리에서 크게 볼 때 위아래로 밀면 이렇게 해요.") {
                     listOf(true to "위로 버리기 · 아래로 남기기", false to "위로 남기기 · 아래로 버리기").forEach { (up, label) ->
                         FilterChip(selected = upTrashes == up, onClick = { upTrashes = up; prefs.swipeUpTrashes = up }, label = { Text(label) })
                     }

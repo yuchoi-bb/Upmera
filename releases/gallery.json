@@ -1,5 +1,5 @@
 {
-  "version": "0.13.6",
+  "version": "0.14.0",
   "apk": "releases/UpmeraGallery.apk",
-  "notes": "휴지통 비우기 버튼, 사진마다 남은 날짜 표시"
+  "notes": "여러 장 회전, 돌아간 사진 찾아 세우기, 정리한 사진 묶어 보기"
 }

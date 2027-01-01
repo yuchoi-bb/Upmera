@@ -25,10 +25,11 @@ object CleanupNotice {
     fun needsPermission(context: Context): Boolean = Build.VERSION.SDK_INT >= 33 &&
         ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
 
-    fun text(similar: Int, bytes: Long, blurry: Int): String {
+    fun text(similar: Int, bytes: Long, blurry: Int, turned: Int): String {
         val parts = listOfNotNull(
             "비슷한 사진 ${similar}장(${GalleryText.size(bytes)})".takeIf { similar > 0 },
             "흐린 사진 ${blurry}장".takeIf { blurry > 0 },
+            "돌아간 사진 ${turned}장".takeIf { turned > 0 },
         )
         return if (parts.isEmpty()) "정리할 사진이 없어요" else parts.joinToString(", ") + "을 정리할 수 있어요"
     }
@@ -39,7 +40,7 @@ object CleanupNotice {
         val present = MediaLibrary(context).load().associateBy { it.uri.toString() }
         val records = store.records.value.values
         val spare = CleanupPlan.ranked(records, present).flatMap { it.spare }
-        val message = text(spare.size, spare.sumOf { it.bytes }, CleanupPlan.blurry(records, present).size)
+        val message = text(spare.size, spare.sumOf { it.bytes }, CleanupPlan.blurry(records, present).size, CleanupPlan.turned(records, present).size)
 
         val manager = NotificationManagerCompat.from(context)
         manager.createNotificationChannel(NotificationChannel(CHANNEL, "사진 정리", NotificationManager.IMPORTANCE_DEFAULT))

@@ -20,6 +20,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,6 +35,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -42,10 +44,12 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.DriveFileMove
+import androidx.compose.material.icons.automirrored.filled.RotateRight
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
@@ -79,11 +83,14 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
@@ -93,6 +100,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.upmera.camera.gallery.Album
+import com.upmera.camera.gallery.CleanupStore
 import com.upmera.camera.gallery.GalleryItem
 import com.upmera.camera.gallery.GalleryText
 import com.upmera.camera.gallery.MediaLibrary
@@ -100,6 +108,7 @@ import com.upmera.camera.update.AppUpdater
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.LocalDate
 
 private enum class GalleryTab(val label: String) { PHOTOS("사진"), ALBUMS("앨범"), FAVORITES("즐겨찾기"), TRASH("휴지통") }
 
@@ -107,23 +116,40 @@ internal val GalleryBackground = Color(0xFF0E1015)
 internal val Faint = Color.White.copy(alpha = 0.65f)
 
 /** Changes to photos that need the system's "allow?" screen first. */
-class GalleryActions(
+open class GalleryActions(
     private val context: Context,
     private val confirm: (PendingIntent?, suspend () -> Unit) -> Unit,
     private val library: MediaLibrary,
 ) {
-    fun trash(items: List<GalleryItem>, on: Boolean) = confirm(library.trash(items.map { it.uri }, on)) {}
-    /** Android asks once per [MAX_AT_ONCE] photos; that question is the only one. */
-    fun delete(items: List<GalleryItem>) {
+    /** Android asks once per [MAX_AT_ONCE] photos, which is as many as it takes in one go. */
+    private fun inParts(items: List<GalleryItem>, ask: (List<Uri>) -> PendingIntent?, done: suspend (List<GalleryItem>) -> Unit = {}) {
         if (items.isEmpty()) return
-        confirm(library.delete(items.take(MAX_AT_ONCE).map { it.uri })) { delete(items.drop(MAX_AT_ONCE)) }
+        val now = items.take(MAX_AT_ONCE)
+        confirm(ask(now.map { it.uri })) { done(now); inParts(items.drop(MAX_AT_ONCE), ask, done) }
     }
-    fun favorite(items: List<GalleryItem>, on: Boolean) = confirm(library.favorite(items.map { it.uri }, on)) {}
+
+    /** [cleaned]: thrown away while cleaning up, so the photo tab shows them as a small bundle. */
+    open fun trash(items: List<GalleryItem>, on: Boolean, cleaned: Boolean = false) = inParts(items, { library.trash(it, on) }) { done ->
+        if (cleaned) GalleryPrefs(context).let { it.cleaned = it.cleaned + done.map { d -> d.uri.toString() } }
+    }
+    fun delete(items: List<GalleryItem>) = inParts(items, library::delete)
+    fun favorite(items: List<GalleryItem>, on: Boolean) = inParts(items, { library.favorite(it, on) })
+
+    /** Clockwise, by an angle for each photo. */
+    fun rotate(items: List<GalleryItem>, degrees: (GalleryItem) -> Int) = inParts(items, library::write) { now ->
+        val failed = withContext(Dispatchers.IO) {
+            library.rotate(now, degrees).also { CleanupStore.get(context).forgetTurned((now - it.toSet()).map { d -> d.uri.toString() }.toSet()) }
+        }
+        toast(
+            if (failed.isEmpty()) "${now.size}장을 돌렸어요"
+            else "${now.size - failed.size}장을 돌렸어요 · ${failed.size}개는 돌릴 수 없는 형식이에요 (동영상·HEIC 등)",
+        )
+    }
     fun rename(item: GalleryItem, title: String) = confirm(library.write(listOf(item.uri))) {
         if (!withContext(Dispatchers.IO) { library.rename(item, title) }) toast("이름을 바꾸지 못했어요")
     }
-    fun move(items: List<GalleryItem>, folder: String) = confirm(library.write(items.map { it.uri })) {
-        report(withContext(Dispatchers.IO) { library.move(items, folder) }, items.size, "옮겼어요")
+    fun move(items: List<GalleryItem>, folder: String) = inParts(items, library::write) { now ->
+        report(withContext(Dispatchers.IO) { library.move(now, folder) }, now.size, "옮겼어요")
     }
     suspend fun copy(items: List<GalleryItem>, folder: String) =
         report(withContext(Dispatchers.IO) { library.copy(items, folder) }, items.size, "복사했어요")
@@ -180,6 +206,9 @@ fun UpGalleryScreen(onClose: () -> Unit, onCamera: () -> Unit, openCleanup: Int 
     var cleaning by remember { mutableStateOf(false) }
     LaunchedEffect(openCleanup) { if (openCleanup > 0) cleaning = true }
     var menu by remember { mutableStateOf(false) }
+    var turning by remember { mutableStateOf(false) }
+    /** Day whose cleaned-up photos are being looked at. */
+    var cleanedDay by remember { mutableStateOf<LocalDate?>(null) }
     var pickAlbum by remember { mutableStateOf(false) }
     val photosGrid = rememberLazyGridState()
     val albumsGrid = rememberLazyGridState()
@@ -233,6 +262,14 @@ fun UpGalleryScreen(onClose: () -> Unit, onCamera: () -> Unit, openCleanup: Int 
         if (q.isEmpty()) base else base.filter { GalleryText.matches(q, it.name, it.album, it.day, it.video) }
     }
     val chosen = shown.filter { it.uri in selected }
+    // Also after every reload: the note of what was cleaned up may come after the list.
+    val cleaned = remember(trashed, reload) {
+        val known = prefs.cleaned
+        val left = trashed.filter { it.uri.toString() in known }
+        // Forget those restored or deleted since; not before the trash was read.
+        if (all != null && left.size < known.size) prefs.cleaned = left.map { it.uri.toString() }.toSet()
+        left.sortedByDescending { it.takenAt }.groupBy { it.day }
+    }
 
     BackHandler {
         when {
@@ -281,7 +318,7 @@ fun UpGalleryScreen(onClose: () -> Unit, onCamera: () -> Unit, openCleanup: Int 
                                 val folder = prefs.faceFolder
                                 faceVideo = items.filter { it.folder == folder }
                             })
-                            DropdownMenuItem(text = { Text("비슷한·흐린 사진 정리") }, onClick = { menu = false; cleaning = true })
+                            DropdownMenuItem(text = { Text("사진 정리") }, onClick = { menu = false; cleaning = true })
                             DropdownMenuItem(text = { Text("설정·업데이트") }, onClick = { menu = false; settings = true })
                         }
                     }
@@ -302,7 +339,7 @@ fun UpGalleryScreen(onClose: () -> Unit, onCamera: () -> Unit, openCleanup: Int 
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 if (tab == GalleryTab.ALBUMS && album == null) {
                     AlbumGrid(remember(items) { library.albums(items) }, albumsGrid) { album = it.id }
-                } else if (all != null && shown.isEmpty()) {
+                } else if (all != null && shown.isEmpty() && (tab != GalleryTab.PHOTOS || cleaned.isEmpty() || !search.isNullOrBlank())) {
                     Text(
                         when {
                             !search.isNullOrBlank() -> "찾는 사진이 없어요"
@@ -319,12 +356,17 @@ fun UpGalleryScreen(onClose: () -> Unit, onCamera: () -> Unit, openCleanup: Int 
                         onOpen = { viewing = it.uri },
                         onSelect = { picked -> selected = if (picked.all { it in selected }) selected - picked.toSet() else selected + picked },
                         onSelection = { selected = it },
+                        cleaned = if (tab == GalleryTab.PHOTOS && search.isNullOrBlank()) cleaned else emptyMap(),
+                        onCleaned = { cleanedDay = it },
                     )
                 }
             }
 
             if (selected.isNotEmpty()) {
-                Row(Modifier.fillMaxWidth().background(Color(0xFF1C1F26)), horizontalArrangement = Arrangement.SpaceEvenly) {
+                Row(
+                    Modifier.fillMaxWidth().background(Color(0xFF1C1F26)).horizontalScroll(rememberScrollState()).widthIn(min = LocalConfiguration.current.screenWidthDp.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                ) {
                     if (tab == GalleryTab.TRASH) {
                         ActionButton(Icons.Filled.RestoreFromTrash, "복원") { actions.trash(chosen, false) }
                         ActionButton(Icons.Filled.Delete, "완전히 삭제") { actions.delete(chosen) }
@@ -332,6 +374,7 @@ fun UpGalleryScreen(onClose: () -> Unit, onCamera: () -> Unit, openCleanup: Int 
                         ActionButton(Icons.Filled.Share, "공유") { actions.share(chosen) }
                         val on = !chosen.all { it.favorite }
                         ActionButton(Icons.Filled.Favorite, if (on) "즐겨찾기" else "해제") { actions.favorite(chosen, on) }
+                        ActionButton(Icons.AutoMirrored.Filled.RotateRight, "회전", enabled = chosen.any { !it.video }) { turning = true }
                         ActionButton(Icons.AutoMirrored.Filled.DriveFileMove, "이동·복사") { pickAlbum = true }
                         ActionButton(Icons.Filled.Movie, "얼굴 영상", enabled = chosen.count { !it.video } > 1) { faceVideo = chosen }
                         ActionButton(Icons.Filled.Delete, "휴지통") { actions.trash(chosen, true) }
@@ -354,6 +397,35 @@ fun UpGalleryScreen(onClose: () -> Unit, onCamera: () -> Unit, openCleanup: Int 
         }
     }
 
+    if (turning) {
+        AlertDialog(
+            onDismissRequest = { turning = false },
+            title = { Text("${chosen.count { !it.video }}장 회전") },
+            text = {
+                Column {
+                    listOf(90 to "오른쪽으로 90°", 180 to "180° (뒤집기)", 270 to "오른쪽으로 270° (왼쪽으로 90°)").forEach { (turn, label) ->
+                        Row(
+                            Modifier.fillMaxWidth().clickable { turning = false; actions.rotate(chosen.filter { !it.video }) { turn } }.padding(vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.RotateRight, null, modifier = Modifier.rotate(turn - 90f))
+                            Text(label, modifier = Modifier.padding(start = 14.dp))
+                        }
+                    }
+                    Text("원본 파일의 방향이 바뀌어요. 화질은 그대로예요.", color = Faint, fontSize = 12.sp)
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { turning = false }) { Text("취소") } },
+        )
+    }
+    cleanedDay?.let { day ->
+        val list = cleaned[day].orEmpty()
+        if (list.isEmpty()) cleanedDay = null else PhotoViewer(
+            items = list, start = list[0].uri, inTrash = true, albums = emptyList(), library = library, actions = actions,
+            onChanged = { reload++ }, onClose = { cleanedDay = null },
+        )
+    }
     if (pickAlbum) {
         AlbumPicker(
             albums = remember(items) { library.albums(items) },
@@ -366,7 +438,7 @@ fun UpGalleryScreen(onClose: () -> Unit, onCamera: () -> Unit, openCleanup: Int 
     }
 
     if (settings) GallerySettingsScreen(columns, ::changeColumns, onClose = { settings = false })
-    if (cleaning) CleanupScreen(items, onTrash = { actions.trash(it, true) }, onClose = { cleaning = false })
+    if (cleaning) CleanupScreen(items, actions, onClose = { cleaning = false })
     faceVideo?.let { list ->
         FaceVideoScreen(
             list, picked = selected.isNotEmpty(),
@@ -418,10 +490,17 @@ private fun PhotoGrid(
     onOpen: (GalleryItem) -> Unit,
     onSelect: (List<Uri>) -> Unit,
     onSelection: (Set<Uri>) -> Unit,
+    cleaned: Map<LocalDate, List<GalleryItem>>,
+    onCleaned: (LocalDate) -> Unit,
 ) {
-    val days = remember(items, inTrash) {
-        items.groupBy { if (inTrash) GalleryText.left(it.expiresAt) else GalleryText.day(it.day) }.toList()
+    val days = remember(items, inTrash, cleaned) {
+        if (inTrash) items.groupBy { GalleryText.left(it.expiresAt) }.toList() else {
+            val byDay = items.groupBy { it.day }
+            // A day stays even when all its photos were thrown away.
+            (byDay.keys + cleaned.keys).sortedDescending().map { GalleryText.day(it) to byDay[it].orEmpty() }
+        }
     }
+    val bundles = remember(cleaned) { cleaned.entries.associate { (day, list) -> GalleryText.day(day) to (day to list) } }
     // In the order shown, which is by day.
     val uris = remember(days) { days.flatMap { (_, list) -> list.map { it.uri } } }
     val keys = remember(uris) { uris.map { it.toString() } }
@@ -436,7 +515,7 @@ private fun PhotoGrid(
             item(key = "day $day", span = { GridItemSpan(maxLineSpan) }, contentType = "day") {
                 Row(Modifier.padding(start = 12.dp, top = 14.dp, bottom = 6.dp, end = 12.dp)) {
                     Text(day, color = Color.White, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                    if (selected.isNotEmpty()) {
+                    if (selected.isNotEmpty() && list.isNotEmpty()) {
                         Text(if (inTrash) "모두" else "이 날 모두", color = Accent, fontSize = 13.sp, modifier = Modifier.clickable { onSelect(list.map { it.uri }) })
                     }
                 }
@@ -448,7 +527,29 @@ private fun PhotoGrid(
                     onLongClick = { onSelect(listOf(item.uri)) },
                 )
             }
+            bundles[day]?.let { (date, list) ->
+                item(key = "cleaned $day", span = { GridItemSpan(maxLineSpan) }, contentType = "cleaned") { CleanedBundle(list) { onCleaned(date) } }
+            }
         }
+    }
+}
+
+/** Photos of a day that were thrown away while cleaning up: small, in one line, until the trash is emptied. */
+@Composable
+private fun CleanedBundle(list: List<GalleryItem>, onOpen: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClickLabel = "정리한 사진 보기", onClick = onOpen).padding(horizontal = 10.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy((-10).dp)) {
+            list.take(5).forEach { item ->
+                Box(Modifier.size(30.dp).clip(RoundedCornerShape(6.dp)).background(GalleryBackground).padding(1.dp)) {
+                    ThumbnailImage(item, Modifier.fillMaxSize().clip(RoundedCornerShape(5.dp)).alpha(0.65f))
+                }
+            }
+        }
+        Text("정리한 사진 ${list.size}장", color = Faint, fontSize = 12.sp, modifier = Modifier.weight(1f).padding(start = 8.dp))
+        Text("휴지통 · ${GalleryText.left(list.minOf { it.expiresAt })}", color = Faint, fontSize = 11.sp)
     }
 }
 
@@ -567,18 +668,19 @@ private fun Thumbnail(item: GalleryItem, inTrash: Boolean, selecting: Boolean, c
 @Composable
 internal fun ThumbnailImage(item: GalleryItem, modifier: Modifier, scale: ContentScale = ContentScale.Crop) {
     val context = LocalContext.current
-    val image by produceState(thumbnails[item.uri], item.uri) {
-        value = thumbnails[item.uri] ?: withContext(Dispatchers.IO) {
+    val key = "${item.uri} ${item.modified}"
+    val image by produceState(thumbnails[key], key) {
+        value = thumbnails[key] ?: withContext(Dispatchers.IO) {
             runCatching { context.contentResolver.loadThumbnail(item.uri, Size(320, 320), null) }.getOrNull()
-        }?.also { thumbnails.put(item.uri, it) }
+        }?.also { thumbnails.put(key, it) }
     }
     Box(modifier.background(Color(0xFF1C1F26))) {
         image?.let { Image(it.asImageBitmap(), contentDescription = null, contentScale = scale, modifier = Modifier.fillMaxSize()) }
     }
 }
 
-private val thumbnails = object : LruCache<Uri, Bitmap>(64 * 1024 * 1024) {
-    override fun sizeOf(key: Uri, value: Bitmap) = value.byteCount
+private val thumbnails = object : LruCache<String, Bitmap>(64 * 1024 * 1024) {
+    override fun sizeOf(key: String, value: Bitmap) = value.byteCount
 }
 
 private fun photoPermissions(): Array<String> = when {

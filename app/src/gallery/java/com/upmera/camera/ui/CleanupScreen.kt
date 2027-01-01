@@ -48,6 +48,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -60,6 +61,7 @@ import com.upmera.camera.gallery.CleanupStore
 import com.upmera.camera.gallery.DayCleanup
 import com.upmera.camera.gallery.GalleryItem
 import com.upmera.camera.gallery.GalleryText
+import com.upmera.camera.gallery.OrientationFinder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -72,15 +74,16 @@ import java.time.ZoneOffset
 
 /** Similar photos, day by day: starts the background search and lists the days to clean up. */
 @Composable
-internal fun CleanupScreen(items: List<GalleryItem>, onTrash: (List<GalleryItem>) -> Unit, onClose: () -> Unit) {
+internal fun CleanupScreen(items: List<GalleryItem>, actions: GalleryActions, onClose: () -> Unit) {
     val context = LocalContext.current
     val store by produceState<CleanupStore?>(null) { value = withContext(Dispatchers.IO) { CleanupStore.get(context) } }
-    store?.let { CleanupContent(it, items, onTrash, onClose) }
+    store?.let { CleanupContent(it, items, actions, onClose) }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun CleanupContent(store: CleanupStore, items: List<GalleryItem>, onTrash: (List<GalleryItem>) -> Unit, onClose: () -> Unit) {
+private fun CleanupContent(store: CleanupStore, items: List<GalleryItem>, actions: GalleryActions, onClose: () -> Unit) {
+    val onTrash = { list: List<GalleryItem> -> actions.trash(list, true, cleaned = true) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val prefs = remember { GalleryPrefs(context) }
@@ -91,6 +94,7 @@ private fun CleanupContent(store: CleanupStore, items: List<GalleryItem>, onTras
     var charging by remember { mutableStateOf(prefs.cleanupCharging) }
     var openDay by remember { mutableStateOf<LocalDate?>(null) }
     var showBlurry by remember { mutableStateOf(false) }
+    var showTurned by remember { mutableStateOf(false) }
     var pickDay by remember { mutableStateOf(false) }
     var single by remember { mutableStateOf<LocalDate?>(null) }
     var job by remember { mutableStateOf<Job?>(null) }
@@ -104,11 +108,21 @@ private fun CleanupContent(store: CleanupStore, items: List<GalleryItem>, onTras
     val ranked = remember(records, present) { CleanupPlan.ranked(records.values, present) }
 
     val blurry = remember(records, present) { CleanupPlan.blurry(records.values, present) }
+    val turned = remember(records, present) { CleanupPlan.turned(records.values, present) }
     // The answer doesn't matter for the search, only for the message at the end.
     val askNotify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
     if (showBlurry) {
         BlurryScreen(blurry, onTrash, onKeep = { store.keepBlurry(it) }, onUnkeep = { store.unkeepBlurry(it) }, onClose = { showBlurry = false })
+        return
+    }
+    if (showTurned) {
+        TurnedScreen(
+            turned,
+            onFix = { list -> val by = list.toMap(); actions.rotate(list.map { it.first }) { by.getValue(it) } },
+            onKeep = { list -> store.forgetTurned(list.map { it.uri.toString() }.toSet()) },
+            onClose = { showTurned = false },
+        )
         return
     }
     openDay?.let { day ->
@@ -123,7 +137,7 @@ private fun CleanupContent(store: CleanupStore, items: List<GalleryItem>, onTras
         }
     }
 
-    ExtraScreen("비슷한·흐린 사진 정리", onClose) {
+    ExtraScreen("사진 정리", onClose) {
         LazyColumn(Modifier.fillMaxSize()) {
             item {
                 Column(
@@ -133,7 +147,7 @@ private fun CleanupContent(store: CleanupStore, items: List<GalleryItem>, onTras
                     val on = state != CleanupScan.State.OFF
                     Text(
                         when {
-                            on && waitingForModule -> "인식 모듈을 받는 중이에요. 받으면 이어서 해요"
+                            on && waitingForModule -> "인식에 필요한 파일을 받는 중이에요. 인터넷이 되면 이어서 해요"
                             state == CleanupScan.State.RUNNING -> "조사 중" + (scanning?.let { " · ${GalleryText.day(it)}" } ?: "")
                             state == CleanupScan.State.WAITING -> if (charging) "충전을 시작하면 이어서 해요" else "곧 이어서 해요 (배터리가 부족하면 기다려요)"
                             pending == 0 -> "조사를 마쳤어요 ✓"
@@ -148,7 +162,7 @@ private fun CleanupContent(store: CleanupStore, items: List<GalleryItem>, onTras
                     }
                     Text(
                         if (pending == 0) "한 번 본 날은 다시 보지 않아요. 새로 찍은 날은 여기서 시작을 눌러야 조사해요."
-                        else "어제부터 하루씩 과거로 가며, 같은 날 사진끼리만 비교해요. 앱을 닫아도 계속하고, 다 끝나면 알림을 보내고 멈춰요.",
+                        else "어제부터 하루씩 과거로 가며, 비슷한 사진, 흐린 사진, 돌아간 사진을 찾아요. 앱을 닫아도 계속하고, 다 끝나면 알림을 보내고 멈춰요.",
                         color = Faint, fontSize = 13.sp,
                     )
                     if (pending > 0) Toggle("충전 중에만 조사하기", charging, true) {
@@ -170,19 +184,11 @@ private fun CleanupContent(store: CleanupStore, items: List<GalleryItem>, onTras
                     message?.let { Text(it, color = Accent, fontSize = 13.sp) }
                 }
             }
+            if (turned.isNotEmpty()) item {
+                Finding(turned[0].first, "돌아간 사진", "옆으로 눕거나 뒤집힌 사진", turned.size, turn = turned[0].second) { showTurned = true }
+            }
             if (blurry.isNotEmpty()) item {
-                Row(
-                    Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp)
-                        .background(Color(0xFF1C1F26), RoundedCornerShape(14.dp)).clickable { showBlurry = true }.padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    ThumbnailImage(blurry[0], Modifier.size(52.dp))
-                    Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                        Text("흐린 사진", color = Color.White, fontWeight = FontWeight.SemiBold)
-                        Text("흔들렸거나 초점이 안 맞은 사진", color = Faint, fontSize = 13.sp)
-                    }
-                    Text("${blurry.size}장", color = Accent, fontWeight = FontWeight.Bold)
-                }
+                Finding(blurry[0], "흐린 사진", "흔들렸거나 초점이 안 맞은 사진", blurry.size) { showBlurry = true }
             }
             item {
                 Text(
@@ -221,7 +227,7 @@ private fun CleanupContent(store: CleanupStore, items: List<GalleryItem>, onTras
                     message = null
                     job = scope.launch {
                         try {
-                            val r = withContext(Dispatchers.Default) { CleanupScan.scan(context, store, day, photos) { ensureActive() } }
+                            val r = withContext(Dispatchers.Default) { OrientationFinder.open(context).use { finder -> CleanupScan.scan(context, store, day, photos, finder::fix) { ensureActive() } } }
                             if (r.groups.isEmpty()) message = "${GalleryText.day(day)}에는 비슷한 사진이 없어요" else openDay = day
                         } catch (e: CancellationException) {
                             throw e
@@ -235,6 +241,62 @@ private fun CleanupContent(store: CleanupStore, items: List<GalleryItem>, onTras
             },
             dismissButton = { TextButton(onClick = { pickDay = false }) { Text("취소") } },
         ) { DatePicker(picker) }
+    }
+}
+
+/** A line for one kind of single photos that were found. [turn]: shows the example upright. */
+@Composable
+private fun Finding(example: GalleryItem, title: String, body: String, count: Int, turn: Int = 0, onOpen: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp)
+            .background(Color(0xFF1C1F26), RoundedCornerShape(14.dp)).clickable(onClick = onOpen).padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ThumbnailImage(example, Modifier.size(52.dp).rotate(turn.toFloat()))
+        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+            Text(title, color = Color.White, fontWeight = FontWeight.SemiBold)
+            Text(body, color = Faint, fontSize = 13.sp)
+        }
+        Text("${count}장", color = Accent, fontWeight = FontWeight.Bold)
+    }
+}
+
+/** Photos that are not upright, shown as they will look; tapping one leaves it out. */
+@Composable
+private fun TurnedScreen(items: List<Pair<GalleryItem, Int>>, onFix: (List<Pair<GalleryItem, Int>>) -> Unit, onKeep: (List<GalleryItem>) -> Unit, onClose: () -> Unit) {
+    var skipped by remember { mutableStateOf<Set<Uri>>(emptySet()) }
+    val chosen = items.filter { it.first.uri !in skipped }
+    ExtraScreen("돌아간 사진", onClose) {
+        if (items.isEmpty()) {
+            Text("돌아간 사진이 없어요 👍", color = Color.White, modifier = Modifier.padding(24.dp))
+            return@ExtraScreen
+        }
+        Text(
+            "큰 사진이 바로 세운 모습, 왼쪽 위 작은 사진이 지금 모습이에요. 이상한 사진은 눌러서 빼세요.",
+            color = Faint, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+        )
+        LazyVerticalGrid(
+            GridCells.Fixed(2), Modifier.weight(1f).fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            items(items, key = { it.first.uri.toString() }) { (item, turn) ->
+                val on = item.uri !in skipped
+                Box(Modifier.aspectRatio(1f).clickable { skipped = if (on) skipped + item.uri else skipped - item.uri }) {
+                    ThumbnailImage(item, Modifier.fillMaxSize().rotate(turn.toFloat()))
+                    ThumbnailImage(item, Modifier.padding(6.dp).size(44.dp).border(1.dp, Color.White))
+                    if (!on) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.6f)))
+                    Icon(
+                        Icons.Filled.CheckCircle, contentDescription = if (on) "세울 사진" else "그대로 둘 사진",
+                        tint = if (on) Accent else Color.White.copy(alpha = 0.5f), modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
+                    )
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val left = items.filter { it.first.uri in skipped }.map { it.first }
+            OutlinedButton(onClick = { onKeep(left); skipped = emptySet() }, enabled = left.isNotEmpty()) { Text("${left.size}장 그대로 두기") }
+            Button(onClick = { onFix(chosen) }, enabled = chosen.isNotEmpty(), modifier = Modifier.weight(1f)) { Text("${chosen.size}장 바로 세우기") }
+        }
     }
 }
 

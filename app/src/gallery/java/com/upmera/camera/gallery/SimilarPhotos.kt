@@ -177,13 +177,23 @@ object SimilarPhotos {
         }
     }
 
-    /** Blocking. Photos of a day in which nothing is sharp. */
-    fun findBlurry(context: Context, items: List<GalleryItem>, keepGoing: () -> Unit = {}): List<GalleryItem> =
-        items.filter { counts(it) && (it.width == 0 || maxOf(it.width, it.height) >= MIN_SIDE) }.filter { item ->
+    /** What is wrong with single photos: nothing sharp, or not upright (degrees clockwise to fix). */
+    class Faults(val blurry: List<GalleryItem>, val turned: Map<GalleryItem, Int>)
+
+    /** Blocking. Looks at every photo of a day by itself. */
+    fun findFaults(context: Context, items: List<GalleryItem>, fix: (Bitmap) -> Int, keepGoing: () -> Unit = {}): Faults {
+        val blurry = mutableListOf<GalleryItem>()
+        val turned = mutableMapOf<GalleryItem, Int>()
+        for (item in items.filter(::counts)) {
             keepGoing()
-            val photo = runCatching { PhotoFiles.load(context, item.uri, maxSide = 640) }.getOrNull() ?: return@filter false
-            (SimilarMath.focus(pixels(photo), photo.width, photo.height) ?: 1f) < SimilarMath.BLURRY
+            val photo = runCatching { PhotoFiles.load(context, item.uri, maxSide = 640) }.getOrNull() ?: continue
+            val big = item.width == 0 || maxOf(item.width, item.height) >= MIN_SIDE
+            val focus = if (big) SimilarMath.focus(pixels(photo), photo.width, photo.height) else null
+            if (focus != null && focus < SimilarMath.BLURRY) blurry += item
+            fix(photo).let { if (it != 0) turned[item] = it }
         }
+        return Faults(blurry, turned)
+    }
 
     /** Smaller pictures (previews, stickers) are often soft without being failed photos. */
     private const val MIN_SIDE = 1000

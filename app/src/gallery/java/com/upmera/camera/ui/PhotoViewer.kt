@@ -163,6 +163,7 @@ internal fun PhotoViewer(
                         ViewerMenu.RENAME -> renaming = item
                         ViewerMenu.MOVE -> moving = item
                         ViewerMenu.TEXT -> reading = item
+                        ViewerMenu.ROTATE -> actions.rotate(listOf(item)) { 90 }
                         ViewerMenu.WALLPAPER -> open(
                             Intent(Intent.ACTION_ATTACH_DATA).setDataAndType(item.uri, item.mime).putExtra("mimeType", item.mime), context, actions,
                         )
@@ -249,7 +250,7 @@ private fun open(intent: Intent, context: android.content.Context, actions: Gall
 }
 
 private enum class ViewerMenu(val label: String, val photoOnly: Boolean = false) {
-    INFO("상세 정보"), SLIDESHOW("슬라이드쇼"), RENAME("이름 변경"), MOVE("앨범으로 이동·복사"),
+    INFO("상세 정보"), SLIDESHOW("슬라이드쇼"), RENAME("이름 변경"), ROTATE("오른쪽으로 90° 회전", photoOnly = true), MOVE("앨범으로 이동·복사"),
     TEXT("글자 복사", photoOnly = true), WALLPAPER("배경화면으로 설정", photoOnly = true), OPEN_WITH("다른 앱으로 열기"),
 }
 
@@ -313,7 +314,7 @@ internal fun Filmstrip(items: List<GalleryItem>, current: Int, onPick: (Int) -> 
 @Composable
 internal fun ViewerPage(item: GalleryItem, active: Boolean, onZoomed: (Boolean) -> Unit, onTap: () -> Unit, onPlay: () -> Unit) {
     val context = LocalContext.current
-    val photo by produceState<Result<Bitmap>?>(null, item.uri) {
+    val photo by produceState<Result<Bitmap>?>(null, item.uri, item.modified) {
         if (!item.video) value = withContext(Dispatchers.IO) { runCatching { PhotoFiles.load(context, item.uri, maxSide = 2560) } }
     }
     var zoom by remember { mutableFloatStateOf(1f) }

@@ -5,6 +5,7 @@ import android.content.ContentResolver
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -16,6 +17,8 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /** A photo or video on the phone. */
 data class GalleryItem(
@@ -35,6 +38,8 @@ data class GalleryItem(
     val favorite: Boolean = false,
     /** In the trash: when Android deletes it for good, in ms. */
     val expiresAt: Long = 0,
+    /** Changes whenever the file does, so pictures of an old state aren't shown. */
+    val modified: Long = 0,
 ) {
     val day: LocalDate get() = Instant.ofEpochMilli(takenAt).atZone(ZoneId.systemDefault()).toLocalDate()
 }
@@ -133,6 +138,7 @@ class MediaLibrary(private val context: Context) {
                             height = c.getInt(11),
                             durationMs = c.getLong(12),
                             favorite = modern && c.getInt(14) == 1,
+                            modified = c.getLong(13),
                             expiresAt = if (trash) c.getLong(15) * 1000 else 0,
                         ),
                     )
@@ -189,6 +195,47 @@ class MediaLibrary(private val context: Context) {
             resolver.delete(target, null, null)
             throw e
         }
+    }
+
+    /**
+     * Turns photos clockwise by [degrees], after the user allowed [write]. Only the note in
+     * the file that says which way is up changes, so no quality is lost. Returns the photos
+     * that could not be turned (videos, and formats without such a note, like HEIC).
+     */
+    fun rotate(items: List<GalleryItem>, degrees: (GalleryItem) -> Int): List<GalleryItem> {
+        val done = mutableListOf<GalleryItem>()
+        for (item in items) if (!item.video) runCatching {
+            resolver.openFileDescriptor(item.uri, "rw")!!.use { fd ->
+                val exif = ExifInterface(fd.fileDescriptor)
+                // Without a note (pictures from messengers), rotate() would silently do nothing.
+                if (exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, 0) == ExifInterface.ORIENTATION_UNDEFINED) {
+                    exif.setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL.toString())
+                }
+                exif.rotate(degrees(item))
+                // Saving makes the file look new; keep photos without a date on their day.
+                if (exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL) == null && item.takenAt > 0) {
+                    val t = Instant.ofEpochMilli(item.takenAt).atZone(ZoneId.systemDefault())
+                    exif.setAttribute(ExifInterface.TAG_DATETIME_ORIGINAL, t.format(DateTimeFormatter.ofPattern("yyyy:MM:dd HH:mm:ss", Locale.US)))
+                    exif.setAttribute(ExifInterface.TAG_OFFSET_TIME_ORIGINAL, t.format(DateTimeFormatter.ofPattern("xxx", Locale.US)))
+                }
+                exif.saveAttributes()
+            }
+            done += item
+        }.onFailure { android.util.Log.w("MediaLibrary", "cannot turn ${item.name}", it) }
+        rescan(done)
+        return items - done.toSet()
+    }
+
+    /** Lets Android read changed files again, and waits for it. */
+    private fun rescan(items: List<GalleryItem>) {
+        val paths = items.mapNotNull { item ->
+            @Suppress("DEPRECATION") // only to name the file to the scanner
+            resolver.query(item.uri, arrayOf(MediaStore.MediaColumns.DATA), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
+        }
+        if (paths.isEmpty()) return
+        val left = CountDownLatch(paths.size)
+        MediaScannerConnection.scanFile(context, paths.toTypedArray(), null) { _, _ -> left.countDown() }
+        left.await(10L + paths.size / 5, TimeUnit.SECONDS)
     }
 
     /** After the user allowed [write]. The file type stays as it is. */
