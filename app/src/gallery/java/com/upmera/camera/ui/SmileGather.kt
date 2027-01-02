@@ -138,7 +138,7 @@ internal fun GatherScreen(library: SmileLibrary, personId: String, photos: List<
                     result.full -> "이 사람의 미소가 가득 찼어요"
                     !result.left && result.added == 0 -> "모든 사진을 봤어요. 더 찾은 웃는 얼굴이 없어요"
                     !result.left -> "모든 사진을 봤어요. 웃는 얼굴 ${result.added}장을 넣었어요"
-                    else -> "${result.added}장을 찾아 넣었어요. 모두 ${person.name}이(가) 맞나요? 틀린 사진을 누르고 빼 주세요"
+                    else -> "${result.added}장을 찾아 넣었어요. 모두 ${subject(person.name)} 맞나요? 아닌 얼굴을 눌러서 삭제해 주세요"
                 }
             } catch (e: CancellationException) {
                 message = "멈췄어요. 찾은 사진은 넣었고, 다음에는 이어서 찾아요"
@@ -185,9 +185,14 @@ internal fun GatherScreen(library: SmileLibrary, personId: String, photos: List<
             when {
                 at != null -> OutlinedButton(onClick = { job?.cancel() }, modifier = Modifier.fillMaxWidth()) { Text("멈추기") }
                 out.isNotEmpty() -> Button(
-                    onClick = { library.remove(personId, out); wrong = emptySet(); message = "${out.size}장을 뺐어요" },
+                    onClick = {
+                        // Older smiles aren't shown here; they can be checked in the person's own screen.
+                        val more = library.notThem(personId, out).filter { it.id !in before }
+                        wrong = more.map { it.id }.toSet()
+                        message = notThemText(out.size, more.size)
+                    },
                     modifier = Modifier.fillMaxWidth(),
-                ) { Text("틀린 사진 ${out.size}장 빼기") }
+                ) { Text("${subject(person.name)} 아님 · ${out.size}장 삭제") }
                 else -> {
                     if (left) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(onClick = { start(20) }, modifier = Modifier.weight(1f)) { Text("20장 더 찾기") }

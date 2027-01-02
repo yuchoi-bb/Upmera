@@ -10,6 +10,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -161,7 +163,7 @@ internal fun NameDialog(title: String, start: String, problem: (String) -> Strin
     )
 }
 
-private enum class SmileOrder(val label: String) { USED("많이 쓴 순"), NEW("최근 넣은 순") }
+private enum class SmileOrder(val label: String) { USED("많이 쓴 순"), NEW("최근 넣은 순"), DOUBT("다른 사람 같은 순") }
 
 @Composable
 private fun PersonScreen(library: SmileLibrary, person: SmilePerson, makeSearch: (android.content.Context) -> SmileSearch, onGather: () -> Unit, onClose: () -> Unit) {
@@ -195,7 +197,11 @@ private fun PersonScreen(library: SmileLibrary, person: SmilePerson, makeSearch:
         }
     }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(100)) { add(it) }
-    val smiles = if (order == SmileOrder.USED) person.smiles.reversed().sortedByDescending { it.used } else person.smiles.reversed()
+    val smiles = when (order) {
+        SmileOrder.USED -> person.smiles.reversed().sortedByDescending { it.used }
+        SmileOrder.NEW -> person.smiles.reversed()
+        SmileOrder.DOUBT -> remember(person) { SmileLibraryMath.doubtful(person) }
+    }
 
     ExtraScreen(person.name, onBack = { if (progress != null) job?.cancel() else onClose() }) {
         if (progress != null) HoldUpdates()
@@ -203,11 +209,11 @@ private fun PersonScreen(library: SmileLibrary, person: SmilePerson, makeSearch:
             Text(
                 message ?: if (person.smiles.isEmpty()) {
                     "${person.name}의 웃는 얼굴을 전체 사진에서 자동으로 찾거나, 웃는 사진을 직접 고르세요. 직접 고를 때는 처음에 혼자 나온 사진이 꼭 있어야 해요."
-                } else "미소 ${person.smiles.size}장 · 누르면 지울 사진을 고를 수 있어요",
+                } else "미소 ${person.smiles.size}장 · ${subject(person.name)} 아닌 얼굴이 있으면 눌러서 고르세요",
                 color = Faint, fontSize = 14.sp,
             )
             progress?.let { LinearProgressIndicator(progress = { it }, modifier = Modifier.fillMaxWidth()) }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SmileOrder.entries.forEach { o -> FilterChip(selected = order == o, onClick = { order = o }, label = { Text(o.label) }) }
             }
             LazyVerticalGrid(
@@ -229,10 +235,20 @@ private fun PersonScreen(library: SmileLibrary, person: SmilePerson, makeSearch:
             val marked = person.smiles.filter { it.id in chosen }
             when {
                 progress != null -> OutlinedButton(onClick = { job?.cancel() }, modifier = Modifier.fillMaxWidth()) { Text("멈추기") }
-                marked.isNotEmpty() -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { chosen = emptySet() }, modifier = Modifier.weight(1f)) { Text("선택 해제") }
-                    Button(onClick = { library.remove(person.id, marked); chosen = emptySet(); message = "${marked.size}장을 모음에서 지웠어요. 원래 사진은 그대로예요" }, modifier = Modifier.weight(1f)) {
-                        Text("${marked.size}장 지우기")
+                marked.isNotEmpty() -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Button(
+                        onClick = {
+                            val more = library.notThem(person.id, marked)
+                            chosen = more.map { it.id }.toSet()
+                            message = notThemText(marked.size, more.size)
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("${subject(person.name)} 아님 · ${marked.size}장 삭제") }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { chosen = emptySet() }, modifier = Modifier.weight(1f)) { Text("선택 해제") }
+                        OutlinedButton(onClick = { library.remove(person.id, marked); chosen = emptySet(); message = "${marked.size}장을 모음에서 지웠어요. 원래 사진은 그대로예요" }, modifier = Modifier.weight(1f)) {
+                            Text("맞지만 지우기")
+                        }
                     }
                 }
                 else -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -262,6 +278,17 @@ private fun PersonScreen(library: SmileLibrary, person: SmilePerson, makeSearch:
         dismissButton = { TextButton(onClick = { removing = false }) { Text("취소") } },
     )
 }
+
+/** "유리가", "아들이": the particle depends on whether the last syllable ends in a consonant. */
+internal fun subject(name: String): String {
+    if (name == "나") return "내가"
+    val last = name.last()
+    return name + if (last in '가'..'힣' && (last - '가') % 28 != 0) "이" else if (last in '가'..'힣') "가" else "이(가)"
+}
+
+/** After removing [removed] wrong faces; [more] alike ones are chosen already. */
+internal fun notThemText(removed: Int, more: Int): String = "${removed}장을 지웠고, 이 얼굴은 다시 넣지 않아요. 원래 사진은 그대로예요" +
+    if (more > 0) ". 비슷한 얼굴 ${more}장도 골라 뒀으니 확인해 주세요" else ""
 
 @Composable
 internal fun SmileImage(library: SmileLibrary, smile: SavedSmile, modifier: Modifier) {

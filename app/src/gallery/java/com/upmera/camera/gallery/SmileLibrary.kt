@@ -41,8 +41,14 @@ data class SavedSmile(
     override fun hashCode() = id.hashCode()
 }
 
-/** [known]: prints of faces the user said are this person, smiling or not; they stay when smiles are removed. */
-data class SmilePerson(val id: String, val name: String, val smiles: List<SavedSmile> = emptyList(), val known: List<FloatArray> = emptyList()) {
+/**
+ * [known]: prints of faces the user said are this person, smiling or not; they stay when smiles
+ * are removed. [strangers]: faces that were taken for this person, and the user said they aren't.
+ */
+data class SmilePerson(
+    val id: String, val name: String, val smiles: List<SavedSmile> = emptyList(),
+    val known: List<FloatArray> = emptyList(), val strangers: List<FloatArray> = emptyList(),
+) {
     val prints: List<FloatArray> get() = known + smiles.map { it.print }
 }
 
@@ -77,7 +83,21 @@ object SmileLibraryMath {
     /** Whose face it is: the most alike person, if alike enough. */
     fun who(print: FloatArray, people: List<SmilePerson>): SmilePerson? = people
         .mapNotNull { p -> FaceMath.bestScore(print, p.prints)?.let { p to it } }
-        .filter { it.second >= SAME }.maxByOrNull { it.second }?.first
+        .filter { (p, score) -> score >= SAME && !stranger(print, p.strangers, score) }.maxByOrNull { it.second }?.first
+
+    private fun stranger(print: FloatArray, strangers: List<FloatArray>, score: Float) = (FaceMath.bestScore(print, strangers) ?: 0f) > score
+
+    /** How much a smile looks like the person it is kept for: to the faces the user named, or else to the other smiles. */
+    private fun likeness(smile: SavedSmile, person: SmilePerson): Float = FaceMath.bestScore(smile.print, person.known)
+        ?: person.smiles.filter { it.id != smile.id }.map { FaceMath.similarityScore(smile.print, it.print) }.average().toFloat().takeIf { !it.isNaN() } ?: 1f
+
+    /** The least alike first, so that wrong faces are easy to find. */
+    fun doubtful(person: SmilePerson): List<SavedSmile> = person.smiles.sortedBy { likeness(it, person) }
+
+    /** Smiles that look more like a stranger than like the person. */
+    fun suspects(person: SmilePerson): List<SavedSmile> = person.smiles.filter { s ->
+        (FaceMath.bestScore(s.print, person.strangers) ?: 0f).let { it >= SAME && it > likeness(s, person) }
+    }
 
     /**
      * For a person without photos yet: the face that appears alone in a photo and is in the
@@ -87,9 +107,9 @@ object SmileLibraryMath {
         .maxByOrNull { p -> photos.count { faces -> faces.any { FaceMath.similarityScore(p, it) >= SAME } } }
 
     /** Position of [person]'s face among [faces], unless it looks more like somebody in [others]. */
-    fun find(person: List<FloatArray>, others: List<SmilePerson>, faces: List<FloatArray?>, threshold: Float = SAME): Int? = faces.indices
+    fun find(person: List<FloatArray>, others: List<SmilePerson>, faces: List<FloatArray?>, threshold: Float = SAME, strangers: List<FloatArray> = emptyList()): Int? = faces.indices
         .mapNotNull { i -> faces[i]?.let { f -> FaceMath.bestScore(f, person)?.let { Triple(i, it, f) } } }
-        .filter { (_, score, f) -> score >= threshold && others.none { o -> (FaceMath.bestScore(f, o.prints) ?: 0f) > score } }
+        .filter { (_, score, f) -> score >= threshold && !stranger(f, strangers, score) && others.none { o -> (FaceMath.bestScore(f, o.prints) ?: 0f) > score } }
         .maxByOrNull { it.second }?.first
 }
 
@@ -156,6 +176,16 @@ class SmileLibrary private constructor(context: Context) {
         smiles.forEach { file(it).delete() }
     }
 
+    /**
+     * Removes [smiles] because they show somebody else, and remembers those faces so they don't
+     * come back. Returns other smiles that are probably the same stranger.
+     */
+    fun notThem(id: String, smiles: Collection<SavedSmile>): List<SavedSmile> {
+        remove(id, smiles)
+        update(id) { it.copy(strangers = (it.strangers + smiles.map { s -> s.print }).takeLast(200)) }
+        return person(id)?.let(SmileLibraryMath::suspects).orEmpty()
+    }
+
     fun countUse(smileId: String) = change { list ->
         list.map { p -> p.copy(smiles = p.smiles.map { if (it.id == smileId) it.copy(used = it.used + 1) else it }) }
     }
@@ -188,7 +218,7 @@ class SmileLibrary private constructor(context: Context) {
                 if (now.smiles.size >= SmileLibraryMath.MAX_SMILES) return GatherResult(added, left = false, full = true)
                 if (now.smiles.none { it.takenAt > 0 && abs(it.takenAt - item.takenAt) < SmileLibraryMath.APART_MS }) try {
                     val faces = search.smiling(PhotoFiles.load(appContext, item.uri, maxSide = 1200))
-                    SmileLibraryMath.find(now.prints, people.filter { it.id != id }, faces.map { it.print }, MatchLevel.STRICT.threshold)?.let {
+                    SmileLibraryMath.find(now.prints, people.filter { it.id != id }, faces.map { it.print }, MatchLevel.STRICT.threshold, now.strangers)?.let {
                         save(id, item.uri, faces[it], item.takenAt)
                         added++
                     }
@@ -238,7 +268,7 @@ class SmileLibrary private constructor(context: Context) {
         var result = AddResult(twice = photos.size - fresh.size, unreadable = unreadable)
         seen.forEachIndexed { i, (uri, faces) ->
             onProgress(0.7f + i * 0.3f / seen.size)
-            val at = SmileLibraryMath.find(prints, others, faces.map { it.print })
+            val at = SmileLibraryMath.find(prints, others, faces.map { it.print }, strangers = start.strangers)
             val face = at?.let { faces[it] }
             result = when {
                 face == null -> result.copy(somebodyElse = result.somebodyElse + 1)
@@ -284,7 +314,8 @@ class SmileLibrary private constructor(context: Context) {
             )
             all.put(
                 JSONObject().put("id", p.id).put("name", p.name).put("smiles", smiles)
-                    .put("known", JSONArray().apply { p.known.forEach { put(array(it)) } }),
+                    .put("known", JSONArray().apply { p.known.forEach { put(array(it)) } })
+                    .put("strangers", JSONArray().apply { p.strangers.forEach { put(array(it)) } }),
             )
         }
         // Never half written, even if the phone goes off right now.
@@ -306,7 +337,7 @@ class SmileLibrary private constructor(context: Context) {
                         s.getDouble("smile").toFloat(), s.getInt("used"), s.optLong("taken"),
                     )
                 }.filter { file(it).exists() },
-                p.optJSONArray("known")?.let { k -> List(k.length()) { floats(k.getJSONArray(it)) } }.orEmpty(),
+                prints(p.optJSONArray("known")), prints(p.optJSONArray("strangers")),
             )
         }
     }.onFailure {
@@ -317,6 +348,7 @@ class SmileLibrary private constructor(context: Context) {
 
     private fun array(v: FloatArray) = JSONArray().apply { v.forEach { put(it.toDouble()) } }
     private fun floats(a: JSONArray) = FloatArray(a.length()) { a.getDouble(it).toFloat() }
+    private fun prints(a: JSONArray?) = a?.let { List(it.length()) { i -> floats(it.getJSONArray(i)) } }.orEmpty()
     private fun objects(a: JSONArray) = List(a.length()) { a.getJSONObject(it) }
 
     companion object {

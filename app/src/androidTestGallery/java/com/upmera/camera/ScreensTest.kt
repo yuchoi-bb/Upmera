@@ -408,11 +408,15 @@ class ScreensTest {
         waitForText("2번 사용")
         shot("library_person")
         rule.onNodeWithText("아직 안 씀").performClick()
-        rule.onNodeWithText("1장 지우기").performClick()
-        waitForText("모음에서 지웠어요")
+        shot("library_wrong")
+        rule.onNodeWithText("내가 아님 · 1장 삭제").performClick()
+        waitForText("다시 넣지 않아요")
+        // The one left has the same face, so it is pointed out; keep it.
+        rule.onNodeWithText("선택 해제").assertDoesNotExist()
         val again = com.upmera.camera.gallery.SmileLibrary.reopen(rule.activity)
         assertEquals(listOf("유리" to 2, "나" to 1), again.people.map { it.name to it.smiles.size })
         assertEquals(2, again.person(a.id)!!.smiles[0].used)
+        assertEquals(1, again.person(a.id)!!.strangers.size)
         assertEquals("files of removed smiles are gone", 3, File(rule.activity.noBackupFilesDir, "smiles").listFiles()!!.count { it.extension == "jpg" })
         repeat(8) { assertNotNull(library.addPerson("사람$it")) }
         assertEquals("10명까지 넣을 수 있어요", library.problem("열한번째"))

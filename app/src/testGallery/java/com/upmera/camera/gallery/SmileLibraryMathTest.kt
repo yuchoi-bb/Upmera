@@ -42,6 +42,20 @@ class SmileLibraryMathTest {
     }
 
     @Test
+    fun facesSaidToBeSomebodyElseStayOut() {
+        val alike = floatArrayOf(0.78f, 0.62f, 0f) // the sister again, in another photo
+        val me = SmilePerson("a", "a", listOf(smile("mine"), smile("hers", print = alike)), known = listOf(a))
+        assertEquals("hers", SmileLibraryMath.doubtful(me)[0].id)
+        assertEquals(emptyList<String>(), SmileLibraryMath.suspects(me).map { it.id })
+        assertEquals(0, SmileLibraryMath.find(me.prints, emptyList(), listOf(alike)))
+        val told = me.copy(smiles = listOf(smile("mine"), smile("hers", print = alike)), strangers = listOf(sister))
+        assertEquals(listOf("hers"), SmileLibraryMath.suspects(told).map { it.id })
+        assertNull(SmileLibraryMath.find(listOf(a), emptyList(), listOf(alike), strangers = told.strangers))
+        assertEquals("still found", 0, SmileLibraryMath.find(listOf(a), emptyList(), listOf(a), strangers = told.strangers))
+        assertNull(SmileLibraryMath.who(alike, listOf(told.copy(smiles = emptyList()))))
+    }
+
+    @Test
     fun aNewPersonIsWhoeverIsInMostPhotos() {
         assertArrayEquals(a, SmileLibraryMath.newcomer(listOf(listOf(b), listOf(a), listOf(a, b), listOf(a))), 0f)
         assertNull("nobody alone", SmileLibraryMath.newcomer(listOf(listOf(a, b), emptyList())))
