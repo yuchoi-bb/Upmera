@@ -276,6 +276,12 @@ class UpmeraCamera(private val context: Context, private val scope: CoroutineSco
         }
     }
 
+    /** Everybody smiles: takes the photo, or starts the burst, right away and audibly. */
+    fun smileShot(burst: BurstSettings? = null) {
+        if (mode != CaptureMode.PHOTO || isRecording || countdown != null || burstJob?.isActive == true) return
+        if (burst != null && burst.count > 1) runBurst(burst) else takePhotoNow(loud = true)
+    }
+
     /** Takes a photo after [delayMs]; pressing again during the countdown cancels it. */
     fun capturePhoto(delayMs: Long = timerSeconds * 1_000L) {
         if (countdown != null) {

@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Mood
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.RestoreFromTrash
@@ -95,6 +96,8 @@ internal fun PhotoViewer(
     actions: GalleryActions,
     onChanged: () -> Unit,
     onClose: () -> Unit,
+    /** Where to look for smiles; null without that button (trash, and the results themselves). */
+    all: List<GalleryItem>? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -111,6 +114,7 @@ internal fun PhotoViewer(
     var renaming by remember { mutableStateOf<GalleryItem?>(null) }
     var reading by remember { mutableStateOf<GalleryItem?>(null) }
     var moving by remember { mutableStateOf<GalleryItem?>(null) }
+    var smiling by remember { mutableStateOf<GalleryItem?>(null) }
 
     BackHandler { if (slideshow) { slideshow = false; controls = true } else onClose() }
     LaunchedEffect(items) {
@@ -180,6 +184,7 @@ internal fun PhotoViewer(
                             ActionButton(Icons.Filled.Delete, "완전히 삭제") { actions.delete(listOf(item)) }
                         } else {
                             ActionButton(Icons.Filled.AutoFixHigh, "편집", enabled = !item.video) { editing = item }
+                            if (all != null) ActionButton(Icons.Filled.Mood, "웃는 얼굴", enabled = !item.video) { smiling = item }
                             ActionButton(Icons.Filled.Share, "공유") { actions.share(listOf(item)) }
                             ActionButton(Icons.Filled.Delete, "휴지통") { actions.trash(listOf(item), true) }
                         }
@@ -228,6 +233,9 @@ internal fun PhotoViewer(
         }
     }
     reading?.let { PhotoTextDialog(it) { reading = null } }
+    smiling?.let { target ->
+        SmileScreen(target, all.orEmpty(), albums, library, actions, onChanged, onClose = { smiling = null })
+    }
     playing?.let { VideoPlayer(it.uri) { playing = null } }
     editing?.let { target ->
         EditorScreen(

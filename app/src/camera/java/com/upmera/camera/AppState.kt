@@ -126,6 +126,9 @@ class AppState(activity: ComponentActivity) : RemoteInputManager.Listener {
         prefs.edit().putBoolean(KEY_WIDE, on).apply()
     }
 
+    /** Takes a photo when everybody smiles. Starts switched off, so the app never takes photos by surprise. */
+    var smileShutter by mutableStateOf(false)
+
     /** Opens the document scanner; set by the camera screen while it is shown. */
     var launchDocumentScan: (() -> Unit)? = null
 

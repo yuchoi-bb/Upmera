@@ -16,6 +16,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
@@ -105,6 +107,13 @@ fun CameraScreen(state: AppState) {
                 camera.mode == CaptureMode.PHOTO && camera.lensFacing == CameraSelector.LENS_FACING_FRONT,
             imageRotation = camera::previewUprightRotation,
         )
+        val smile = rememberSmileShutter(
+            previewView,
+            active = state.smileShutter && state.screen == Screen.CAMERA && !camera.isRecording && camera.mode == CaptureMode.PHOTO,
+            paused = { camera.countdown != null || camera.burstProgress != null },
+            imageRotation = camera::previewUprightRotation,
+            onSmile = { camera.smileShot(state.burstSettings) },
+        )
         // Focus ring and brightness slider stay for 4 s after the last touch.
         var controlsTick by remember { mutableIntStateOf(0) }
         var controlsVisible by remember { mutableStateOf(false) }
@@ -137,6 +146,7 @@ fun CameraScreen(state: AppState) {
                 WideMask(camera)
                 // The brightness slider uses the same spot while it is shown.
                 if (!controlsVisible) PoseOverlay(pose, showAngles = state.debugMode)
+                if (camera.countdown == null && !controlsVisible) SmileHint(smile, Modifier.align(Alignment.TopCenter).padding(top = 96.dp))
                 FocusRing(camera, controlsVisible)
                 if (controlsVisible) {
                     ExposureSlider(
@@ -538,7 +548,7 @@ private fun BurstIndicator(shot: Int, total: Int) {
 }
 
 /**
- * "가로 사진" and "연속 촬영" checkboxes above the mode selector (photo mode only).
+ * "가로 사진", "미소 셔터" and "연속 촬영" checkboxes above the mode selector (photo mode only).
  * Burst count and interval are set in the earphone settings.
  */
 @Composable
@@ -549,10 +559,12 @@ private fun PhotoOptions(state: AppState) {
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(top = 6.dp),
+            .horizontalScroll(rememberScrollState())
+            .padding(start = 8.dp, end = 8.dp, top = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
     ) {
         OptionChip("가로 사진", camera.wide, enabled, state::updateWide)
+        OptionChip("미소 셔터", state.smileShutter, enabled) { state.smileShutter = it }
         OptionChip(
             if (state.burstEnabled) {
                 "연속 ${state.burstCount}장 · ${formatDelay(state.burstIntervalMs)} 간격"

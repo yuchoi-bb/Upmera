@@ -457,6 +457,7 @@ fun UpGalleryScreen(onClose: () -> Unit, onCamera: () -> Unit, openCleanup: Int 
             actions = actions,
             onChanged = { reload++ },
             onClose = { viewing = null },
+            all = items.takeIf { tab != GalleryTab.TRASH },
         )
     }
 }

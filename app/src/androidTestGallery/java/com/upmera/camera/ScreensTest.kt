@@ -13,6 +13,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -294,6 +295,85 @@ class ScreensTest {
         waitForText("Gemini API 키") // no key yet
     }
 
+    private fun smileFaces(): Map<String, List<List<Float>>> {
+        val f = File("/data/local/tmp/smile/faces.txt")
+        org.junit.Assume.assumeTrue(f.canRead())
+        return f.readLines().groupBy({ it.substringBefore(' ') }) { l -> l.split(' ').drop(1).map { it.toFloat() } }
+    }
+
+    /** The real network on real faces: two photos of one person are alike, another person is not. */
+    @Test
+    fun facePrintsTellPeopleApart() {
+        val known = smileFaces()
+        com.upmera.camera.face.FacePrint(rule.activity).use { prints ->
+            fun faces(name: String) = com.upmera.camera.edit.PhotoFiles.load(rule.activity, Uri.fromFile(File("/data/local/tmp/smile/$name.jpg"))).let { b ->
+                known["${b.width}x${b.height}"]!!.associate { f -> f[14].toInt() to prints.align(b, f.subList(6, 14).toFloatArray()) }
+            }
+            val open = faces("open")
+            val both = faces("both")
+            val (a1, a2, b1) = prints.of(listOf(open[0]!!, both[0]!!, open[1]!!))
+            val same = com.upmera.camera.face.FaceMath.similarityScore(a1, a2)
+            val other = com.upmera.camera.face.FaceMath.similarityScore(a1, b1)
+            println("UPMERA same $same other $other")
+            assertTrue("same $same other $other", same > 0.4f && other < 0.33f)
+        }
+    }
+
+    /** The screen on real photos. Finding and telling apart faces is replaced: see [facePrintsTellPeopleApart]. */
+    @Test
+    fun findsTheBestSmileOfTheSamePeople() {
+        val dir = File("/data/local/tmp/smile")
+        val known = smileFaces()
+        var who = emptyList<Int>()
+        val find = { b: Bitmap ->
+            val here = known["${b.width}x${b.height}"].orEmpty()
+            who = here.sortedBy { it[0] }.map { it[14].toInt() }
+            here.map { f ->
+                com.upmera.camera.edit.MlKit.FoundFace(
+                    android.graphics.Rect(f[0].toInt(), f[1].toInt(), (f[0] + f[2]).toInt(), (f[1] + f[3]).toInt()),
+                    f.subList(6, 14).toFloatArray(), f[5], f[4],
+                )
+            }
+        }
+        val day = 1_798_000_000_000
+        fun item(name: String, minutes: Int) = GalleryItem(Uri.fromFile(File(dir, "$name.jpg")), "image/jpeg", false, name, day + minutes * 60_000L, "앨범")
+        val open = item("open", 0)
+        val all = listOf(item("both", 1), item("onlya", 2), open, item("stranger", -3), item("closed", -5), item("far", 50))
+        val library = MediaLibrary(rule.activity)
+        rule.setContent {
+            UpmeraTheme {
+                com.upmera.camera.ui.SmileScreen(
+                    open, all, emptyList(), library, GalleryActions(rule.activity, { _, _ -> }, library), {}, {},
+                    makeSearch = { com.upmera.camera.gallery.SmileSearch(it, find) { _ -> who.map { p -> FloatArray(3) { i -> if (i == p) 1f else 0f } } } },
+                )
+            }
+        }
+        runCatching { rule.waitUntil(180_000) { rule.onAllNodes(hasContentDescription("얼굴 2")).fetchSemanticsNodes().isNotEmpty() } }
+            .onFailure { shot("smile_stuck"); throw it }
+        rule.onNodeWithText("찾기").assertIsNotEnabled()
+        rule.onNodeWithContentDescription("얼굴 1").performClick()
+        rule.onNodeWithText("찾기").performClick()
+        waitForText("잘 웃은 순서")
+        // One person: the biggest laugh first, the stranger nowhere.
+        rule.onNodeWithContentDescription("1번째 onlya").assertExists()
+        rule.onNodeWithContentDescription("2번째 both").assertExists()
+        assertTrue(rule.onAllNodes(hasContentDescription("stranger", substring = true)).fetchSemanticsNodes().isEmpty())
+        shot("smile_one")
+        // Two people: only photos with both, and closed eyes come later.
+        rule.onNodeWithContentDescription("얼굴 2").performClick()
+        rule.onNodeWithText("찾기").performClick()
+        waitForText("잘 웃은 순서")
+        rule.onNodeWithContentDescription("1번째 both").assertExists()
+        rule.onNodeWithContentDescription("2번째 closed").assertExists()
+        rule.onNodeWithText("눈 감음", substring = true).assertExists()
+        assertTrue(rule.onAllNodes(hasContentDescription("onlya", substring = true)).fetchSemanticsNodes().isEmpty())
+        shot("smile_two")
+        rule.onNodeWithContentDescription("1번째 both").performClick()
+        rule.onNodeWithText("편집").assertExists()
+        rule.onNodeWithText("웃는 얼굴").assertDoesNotExist()
+        shot("smile_open")
+    }
+
     @Test
     fun swipingShowsTheNextPhoto() {
         val items = (0..4).map {
@@ -302,10 +382,11 @@ class ScreensTest {
         val library = MediaLibrary(rule.activity)
         rule.setContent {
             UpmeraTheme {
-                PhotoViewer(items, items[1].uri, false, emptyList(), library, GalleryActions(rule.activity, { _, _ -> }, library), {}, {})
+                PhotoViewer(items, items[1].uri, false, emptyList(), library, GalleryActions(rule.activity, { _, _ -> }, library), {}, {}, all = items)
             }
         }
         waitForText("앨범1")
+        rule.onNodeWithText("웃는 얼굴").assertExists()
         rule.waitForIdle()
         shot("viewer")
         rule.onRoot().performTouchInput { swipeLeft(startX = right * 0.9f, endX = right * 0.1f) }
