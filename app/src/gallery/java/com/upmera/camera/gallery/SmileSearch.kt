@@ -3,6 +3,7 @@ package com.upmera.camera.gallery
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Rect
+import com.upmera.camera.edit.FaceIn
 import com.upmera.camera.edit.MlKit
 import com.upmera.camera.edit.PhotoFiles
 import com.upmera.camera.edit.PhotoOps
@@ -56,10 +57,15 @@ object SmileMath {
     }
 }
 
-class SmileFace(val box: Rect, val smile: Float, val eyes: Float?, val print: FloatArray?)
+/** [place]: eyes and mouth, known whenever [print] is. */
+class SmileFace(val box: Rect, val smile: Float, val eyes: Float?, val print: FloatArray?, val place: FaceIn? = null)
 
 /** A photo with everybody who was asked for. With several people the least happy one decides. */
-class SmileHit(val item: GalleryItem, val score: Float, val smile: Float, val eyesClosed: Boolean, val crop: Bitmap)
+class SmileHit(
+    val item: GalleryItem, val score: Float, val smile: Float, val eyesClosed: Boolean, val crop: Bitmap,
+    /** The people in the order they were asked for. */
+    val people: List<FaceIn>,
+)
 
 /** Looks for the best smile of the same people in other photos. Nothing leaves the phone. All calls block. */
 class SmileSearch(
@@ -82,7 +88,7 @@ class SmileSearch(
         val found = find(photo).sortedBy { it.box.centerX() }
         val clear = found.filter { it.points != null && it.box.width() >= MIN_FACE }
         val print = clear.zip(describe(clear.map { prints.align(photo, it.points!!) })).toMap()
-        return found.map { SmileFace(it.box, it.smile ?: 0f, it.eyesOpen, print[it]) }
+        return found.map { SmileFace(it.box, it.smile ?: 0f, it.eyesOpen, print[it], it.points?.let { p -> FaceIn(p, photo.width) }) }
     }
 
     /** The wanted people in [item], or null when somebody isn't in it. */
@@ -96,6 +102,7 @@ class SmileSearch(
             smile = who.minOf { it.smile },
             eyesClosed = who.any { (it.eyes ?: 1f) < SmileMath.EYES_CLOSED },
             crop = crop(photo, who.map { it.box }),
+            people = who.map { it.place!! },
         )
     }
 

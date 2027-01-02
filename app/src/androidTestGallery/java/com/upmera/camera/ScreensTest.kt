@@ -73,7 +73,10 @@ class ScreensTest {
 
     private fun shot(name: String) {
         val dir = rule.activity.getExternalFilesDir(null)
-        val b = rule.onRoot().captureToImage().asAndroidBitmap()
+        // A busy emulator may take longer than the test library waits for a picture.
+        val b = generateSequence(1) { it + 1 }.firstNotNullOf { n ->
+            runCatching { rule.onRoot().captureToImage().asAndroidBitmap() }.onFailure { if (n == 5) throw it }.getOrNull()
+        }
         File(dir, "$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
@@ -368,6 +371,19 @@ class ScreensTest {
         rule.onNodeWithText("눈 감음", substring = true).assertExists()
         assertTrue(rule.onAllNodes(hasContentDescription("onlya", substring = true)).fetchSemanticsNodes().isEmpty())
         shot("smile_two")
+        rule.onNodeWithText("지금 사진과 나란히 보기").performClick()
+        rule.waitUntil(60_000) { rule.onAllNodes(hasContentDescription("지금 사진과 웃는 사진")).fetchSemanticsNodes().isNotEmpty() }
+        rule.waitForIdle()
+        shot("side_two")
+        rule.onNodeWithContentDescription("오른쪽 closed").performClick()
+        rule.waitUntil(60_000) { runCatching { rule.onNodeWithText("새 사진으로 저장").assertIsEnabled() }.isSuccess }
+        rule.onNodeWithText("새 사진으로 저장").performClick()
+        waitForText("저장했어요")
+        val made = library.load().maxBy { it.modified }
+        assertEquals(1812 to 2212, made.width to made.height)
+        rule.activity.contentResolver.delete(made.uri, null, null)
+        rule.onAllNodes(hasContentDescription("뒤로"))[1].performClick() // the search below has one too
+        rule.onNodeWithText("새 사진으로 저장").assertDoesNotExist()
         rule.onNodeWithContentDescription("1번째 both").performClick()
         rule.onNodeWithText("편집").assertExists()
         rule.onNodeWithText("웃는 얼굴").assertDoesNotExist()

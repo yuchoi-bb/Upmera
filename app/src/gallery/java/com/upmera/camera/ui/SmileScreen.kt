@@ -96,6 +96,7 @@ internal fun SmileScreen(
     var message by remember { mutableStateOf<String?>(null) }
     var job by remember { mutableStateOf<Job?>(null) }
     var viewing by remember { mutableStateOf<Uri?>(null) }
+    var comparing by remember { mutableStateOf(false) }
     var attempt by remember { mutableStateOf(0) }
 
     LaunchedEffect(attempt) {
@@ -189,8 +190,20 @@ internal fun SmileScreen(
                 LinearProgressIndicator(progress = { done / total.toFloat() }, modifier = Modifier.fillMaxWidth())
                 Text("${done + 1} / $total", color = Faint, fontSize = 12.sp)
             }
-            if (results != null) Results(results.filter { h -> all.any { it.uri == h.item.uri } }, open) { viewing = it }
+            if (results != null) {
+                val there = results.filter { h -> all.any { it.uri == h.item.uri } }
+                if (progress == null && there.any { it.item.uri != open.uri }) {
+                    OutlinedButton(onClick = { comparing = true }, modifier = Modifier.fillMaxWidth()) { Text("지금 사진과 나란히 보기") }
+                }
+                Results(there, open) { viewing = it }
+            }
         }
+    }
+    if (comparing) {
+        val others = hits.orEmpty().filter { h -> h.item.uri != open.uri && all.any { it.uri == h.item.uri } }
+        val people = chosen.sorted().mapNotNull { faces?.getOrNull(it)?.place }
+        if (others.isEmpty() || people.isEmpty()) comparing = false
+        else SideBySideScreen(open, people, others, actions, onSaved = onChanged, onClose = { comparing = false })
     }
     viewing?.let { uri ->
         // Newest state of each photo, e.g. after marking a favorite; removed ones disappear.
