@@ -25,6 +25,8 @@ object SmileMath {
     /** A day of holiday photos is a lot; the nearest ones are looked at. */
     const val MAX_PHOTOS = 200
     const val SMILING = 0.4f
+    /** Sure enough to be collected without asking. */
+    const val CLEAR_SMILE = 0.7f
     const val EYES_CLOSED = 0.3f
 
     /** Photos to look through: [open] first, then the nearest in time. */
@@ -84,10 +86,14 @@ class SmileSearch(
 
     fun faces(item: GalleryItem, photo: Bitmap): List<SmileFace> = seenBefore.getOrPut("${item.uri} ${item.modified}") { faces(photo) }
 
-    /** Faces from left to right; tiny or half hidden ones have no print and can't be told apart. */
-    fun faces(photo: Bitmap): List<SmileFace> {
+    /** Only the clearly smiling, big enough faces. Much quicker, as the others aren't told apart. */
+    fun smiling(photo: Bitmap): List<SmileFace> = faces(photo) { (it.smile ?: 0f) >= SmileMath.CLEAR_SMILE && it.box.width() >= GOOD_FACE }.filter { it.print != null }
+
+    /** Faces from left to right; tiny or half hidden ones, and those not [wanted], have no print and can't be told apart. */
+    fun faces(photo: Bitmap, wanted: (MlKit.FoundFace) -> Boolean = { true }): List<SmileFace> {
         val found = find(photo).sortedBy { it.box.centerX() }
-        val clear = found.filter { it.points != null && it.box.width() >= MIN_FACE }
+        val clear = found.filter { it.points != null && it.box.width() >= MIN_FACE && wanted(it) }
+        if (clear.isEmpty()) return found.map { SmileFace(it.box, it.smile ?: 0f, it.eyesOpen, null) }
         val aligned = clear.map { prints.align(photo, it.points!!) }
         val print = clear.zip(describe(aligned)).toMap()
         val view = clear.zip(aligned) { f, face -> f to view(f, face) }.toMap()
@@ -138,5 +144,9 @@ class SmileSearch(
 
     override fun close() = prints.close()
 
-    private companion object { const val MIN_FACE = 36 }
+    private companion object {
+        const val MIN_FACE = 36
+        /** For the library: smaller ones would only be blurry. */
+        const val GOOD_FACE = 70
+    }
 }

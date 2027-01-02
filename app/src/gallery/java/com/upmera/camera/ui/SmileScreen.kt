@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
@@ -67,6 +68,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlin.math.max
 import kotlin.math.min
 
 /** Tap faces in a photo and see where the same people smile best in photos taken around it. */
@@ -102,6 +104,9 @@ internal fun SmileScreen(
     /** Choices from the smile library for the one chosen person, best first. */
     var kept by remember { mutableStateOf<List<SmileChoice>?>(null) }
     val smiles = SmileLibrary.get(context)
+    /** Waiting for the user to say whose face it is. */
+    var asking by remember { mutableStateOf<((String) -> Unit)?>(null) }
+    var gathering by remember { mutableStateOf<String?>(null) }
     var attempt by remember { mutableStateOf(0) }
 
     LaunchedEffect(attempt) {
@@ -154,15 +159,39 @@ internal fun SmileScreen(
         }
     }
 
-    fun fromLibrary() {
-        val face = faces?.getOrNull(chosen.single()) ?: return
-        val who = face.print?.let { SmileLibraryMath.who(it, smiles.people) }
-        if (who == null) {
-            message = "미소 모음에서 이 사람을 찾지 못했어요. 갤러리 ⋮ → 미소 모음에서 웃는 사진을 넣어 주세요"
+    /** Runs [then] with the chosen person; asks who it is when the face is new. */
+    fun withPerson(then: (String) -> Unit) {
+        val print = faces?.getOrNull(chosen.single())?.print ?: return
+        val who = SmileLibraryMath.who(print, smiles.people)
+        if (who != null) then(who.id) else asking = { id -> smiles.know(id, print); then(id) }
+    }
+
+    fun fromLibrary(id: String) {
+        val view = faces?.getOrNull(chosen.single())?.view ?: return
+        val who = smiles.person(id) ?: return
+        if (who.smiles.isEmpty()) {
+            message = "'${who.name}'에 모은 미소가 아직 없어요. '전체 사진에서 모으기'를 눌러 보세요"
             return
         }
-        kept = SmileLibraryMath.ranked(face.view!!, who.smiles).take(30).map { s ->
-            SmileChoice(smiles.uri(s), listOf(s.face), s.id, SmileLibraryMath.fit(face.view, s)) { m -> SmileImage(smiles, s, m) }
+        kept = SmileLibraryMath.ranked(view, who.smiles).take(30).map { s ->
+            SmileChoice(smiles.uri(s), listOf(s.face), s.id, SmileLibraryMath.fit(view, s)) { m -> SmileImage(smiles, s, m) }
+        }
+    }
+
+    fun keep(id: String, photos: List<Uri>) {
+        progress = 0 to photos.size
+        job = scope.launch {
+            message = try {
+                val result = busy.withLock {
+                    withContext(Dispatchers.Default + NonCancellable) { smiles.add(id, photos, search) { progress = (it * photos.size).toInt() to photos.size } }
+                }
+                "'${smiles.person(id)?.name}': ${result.text()}"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                (e as? RecognitionException)?.message ?: "넣지 못했어요. 저장 공간을 확인해 주세요"
+            }
+            progress = null
         }
     }
 
@@ -203,22 +232,38 @@ internal fun SmileScreen(
                     }
                 }
             }
-            if (chosen.size == 1 && progress == null) {
-                OutlinedButton(onClick = ::fromLibrary, modifier = Modifier.fillMaxWidth()) { Text("미소 모음에서 가장 맞는 미소 보기") }
-            }
             progress?.let { (done, total) ->
                 LinearProgressIndicator(progress = { done / total.toFloat() }, modifier = Modifier.fillMaxWidth())
                 Text("${done + 1} / $total", color = Faint, fontSize = 12.sp)
             }
-            if (results != null) {
-                val there = results.filter { h -> all.any { it.uri == h.item.uri } }
-                if (progress == null && there.any { it.item.uri != open.uri }) {
-                    OutlinedButton(onClick = { comparing = true }, modifier = Modifier.fillMaxWidth()) { Text("지금 사진과 나란히 보기") }
+            val there = results.orEmpty().filter { h -> all.any { it.uri == h.item.uri } }
+            if (progress == null && chosen.isNotEmpty()) {
+                val happy = there.filter { it.smile >= SmileMath.SMILING }.map { it.item.uri }
+                val buttons = buildList<Pair<String, () -> Unit>> {
+                    if (there.any { it.item.uri != open.uri }) add("나란히 보기" to { comparing = true })
+                    if (chosen.size == 1) {
+                        if (happy.isNotEmpty()) add("웃음 ${happy.size}장 모으기" to { withPerson { id -> keep(id, happy) } })
+                        add("미소 모음과 비교" to { withPerson(::fromLibrary) })
+                        add("전체 사진에서 모으기" to { withPerson { gathering = it } })
+                    }
                 }
+                buttons.chunked(2).forEach { two ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        two.forEach { (label, run) ->
+                            OutlinedButton(onClick = run, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 6.dp)) {
+                                Text(label, fontSize = 14.sp, maxLines = 1)
+                            }
+                        }
+                    }
+                }
+            }
+            if (results != null) {
                 Results(there, open) { viewing = it }
             }
         }
     }
+    asking?.let { then -> WhoDialog(smiles, onDismiss = { asking = null }) { asking = null; then(it) } }
+    gathering?.let { id -> GatherScreen(smiles, id, all, makeSearch, onClose = { gathering = null }) }
     kept?.let { choices ->
         val place = faces?.getOrNull(chosen.firstOrNull() ?: -1)?.place
         if (place == null) kept = null else SideBySideScreen(
@@ -244,7 +289,7 @@ internal fun SmileScreen(
 
 /** The photo with a frame around each face that can be picked. */
 @Composable
-private fun FacePicker(photo: Bitmap, faces: List<SmileFace>, chosen: Set<Int>, onPick: (Int) -> Unit) {
+internal fun FacePicker(photo: Bitmap, faces: List<SmileFace>, chosen: Set<Int>, onPick: (Int) -> Unit) {
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         val s = min(maxWidth.value / photo.width, maxHeight.value / photo.height)
         Box(Modifier.size((photo.width * s).dp, (photo.height * s).dp)) {
@@ -252,12 +297,15 @@ private fun FacePicker(photo: Bitmap, faces: List<SmileFace>, chosen: Set<Int>, 
             faces.forEachIndexed { i, f ->
                 if (f.print == null) return@forEachIndexed
                 val on = i in chosen
+                // Faces far away get a frame around them that is still big enough to see and touch.
+                val w = max(f.box.width() * s, 30f)
+                val h = max(f.box.height() * s, 30f)
                 Box(
                     Modifier
-                        .offset((f.box.left * s).dp, (f.box.top * s).dp)
-                        .size((f.box.width() * s).dp, (f.box.height() * s).dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .border(if (on) 4.dp else 2.dp, if (on) Accent else Color.White, RoundedCornerShape(8.dp))
+                        .offset((f.box.exactCenterX() * s - w / 2).dp, (f.box.exactCenterY() * s - h / 2).dp)
+                        .size(w.dp, h.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .border(if (on) 3.dp else 2.dp, if (on) Accent else Color.White, RoundedCornerShape(6.dp))
                         .clickable { onPick(i) }
                         .semantics { contentDescription = "얼굴 ${i + 1}"; selected = on },
                 )
@@ -281,7 +329,7 @@ private fun ColumnScope.Results(hits: List<SmileHit>, open: GalleryItem, onOpen:
                         .then(if (best) Modifier.border(3.dp, Accent, RoundedCornerShape(10.dp)) else Modifier),
                 )
                 Text(
-                    SmileMath.label(h.smile) + if (h.eyesClosed) " · 눈 감음" else "",
+                    SmileMath.label(h.smile) + if (h.eyesClosed) " · 눈 안 보임" else "",
                     color = if (best) Accent else Color.White, fontSize = 12.sp, maxLines = 1,
                 )
                 if (h.item.uri == open.uri) Text("지금 사진", color = Faint, fontSize = 11.sp)

@@ -307,18 +307,70 @@ class ScreensTest {
     /** Knows the faces in the test photos instead of asking Google Play services and the slow network. */
     private fun fakeSearch(): (android.content.Context) -> com.upmera.camera.gallery.SmileSearch {
         val known = smileFaces()
-        var who = emptyList<Int>()
+        val who = mutableListOf<Pair<Bitmap, Int>>()
+        com.upmera.camera.face.FacePrint(rule.activity).use { prints ->
+            for (f in File("/data/local/tmp/smile").listFiles()!!.filter { it.extension == "jpg" }) {
+                val b = com.upmera.camera.edit.PhotoFiles.load(rule.activity, Uri.fromFile(f))
+                known["${b.width}x${b.height}"]!!.forEach { who += prints.align(b, it.subList(6, 14).toFloatArray()) to it[14].toInt() }
+            }
+        }
         val find = { b: Bitmap ->
-            val here = known["${b.width}x${b.height}"].orEmpty()
-            who = here.sortedBy { it[0] }.map { it[14].toInt() }
-            here.map { f ->
+            known["${b.width}x${b.height}"].orEmpty().map { f ->
                 com.upmera.camera.edit.MlKit.FoundFace(
                     android.graphics.Rect(f[0].toInt(), f[1].toInt(), (f[0] + f[2]).toInt(), (f[1] + f[3]).toInt()),
                     f.subList(6, 14).toFloatArray(), f[5], f[4],
                 )
             }
         }
-        return { c -> com.upmera.camera.gallery.SmileSearch(c, find) { _ -> who.map { p -> FloatArray(3) { i -> if (i == p) 1f else 0f } } } }
+        return { c ->
+            com.upmera.camera.gallery.SmileSearch(c, find) { l ->
+                l.map { face -> who.first { it.first.sameAs(face) }.second.let { p -> FloatArray(3) { i -> if (i == p) 1f else 0f } } }
+            }
+        }
+    }
+
+    private fun testItem(name: String, minutes: Int) =
+        GalleryItem(Uri.fromFile(File("/data/local/tmp/smile/$name.jpg")), "image/jpeg", false, name, 1_798_000_000_000 + minutes * 60_000L, "앨범")
+
+    /** A face is named once; its clear smiles are collected from all photos and can be thrown out again. */
+    @Test
+    fun gathersSmilesFromAllPhotos() {
+        val make = fakeSearch()
+        val library = com.upmera.camera.gallery.SmileLibrary.get(rule.activity)
+        rule.runOnUiThread { library.people.forEach { library.removePerson(it.id) } }
+        rule.runOnUiThread { library.addPerson("나") }
+        val open = testItem("open", 0)
+        // "both" is a faint smile, "closed" (as with sunglasses) and "onlya" are clear ones.
+        val all = listOf(testItem("onlya", 20), testItem("both", 10), open, testItem("stranger", -10), testItem("closed", -20))
+        val media = MediaLibrary(rule.activity)
+        rule.setContent {
+            UpmeraTheme {
+                com.upmera.camera.ui.SmileScreen(open, all, emptyList(), media, GalleryActions(rule.activity, { _, _ -> }, media), {}, {}, makeSearch = make)
+            }
+        }
+        rule.waitUntil(60_000) { rule.onAllNodes(hasContentDescription("얼굴 2")).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithContentDescription("얼굴 1").performClick()
+        rule.onNodeWithText("전체 사진에서 모으기").performClick()
+        waitForText("누구인가요")
+        rule.onNodeWithText("나").performClick()
+        waitForText("모든 사진을 봤어요. 웃는 얼굴 2장")
+        rule.waitForIdle()
+        shot("gather")
+        val me = library.people.single()
+        assertEquals(setOf("onlya", "closed"), me.smiles.map { it.source.substringAfterLast('/').substringBefore('.') }.toSet())
+        assertEquals(1, me.known.size)
+        rule.onNodeWithText("완료").performClick()
+        // Known now, so nobody asks again; a photo that was thrown out doesn't come back.
+        rule.runOnUiThread { library.remove(me.id, listOf(me.smiles[0])) }
+        make(rule.activity).use { s ->
+            assertEquals(com.upmera.camera.gallery.GatherResult(0, false), library.gather(me.id, all, 4, s) { _, _ -> })
+            // Stops after enough and says that more is left.
+            library.know(me.id, floatArrayOf(1f, 0f, 0f))
+            assertEquals(com.upmera.camera.gallery.GatherResult(1, true), library.gather(me.id, all, 1, s) { _, _ -> })
+        }
+        rule.onNodeWithText("미소 모음과 비교").performClick()
+        rule.waitUntil(60_000) { runCatching { rule.onNodeWithText("새 사진으로 저장").assertIsEnabled() }.isSuccess }
+        rule.runOnUiThread { library.people.forEach { library.removePerson(it.id) } }
     }
 
     /** People, photos, counting, deleting, and that all of it is still there after a restart. */
@@ -344,11 +396,12 @@ class ScreensTest {
             }) { l -> l.map { floatArrayOf(1f, 0f, 0f) } }
             assertEquals(1, one.use { library.add(a.id, listOf(solo), it) {} }.added)
             val more = library.add(a.id, listOf(uri("both"), uri("open"), uri("closed"), uri("stranger"), solo), s) {}
-            assertEquals("$more", com.upmera.camera.gallery.AddResult(added = 1, twice = 1, notSmiling = 2, somebodyElse = 1), more)
+            assertEquals("$more", com.upmera.camera.gallery.AddResult(added = 2, twice = 1, notSmiling = 1, somebodyElse = 1), more)
         }
-        rule.setContent { UpmeraTheme { com.upmera.camera.ui.SmileLibraryScreen({}, make) } }
+        rule.setContent { UpmeraTheme { com.upmera.camera.ui.SmileLibraryScreen(emptyList(), {}, make) } }
         waitForText("사람 추가 (2/10)")
         shot("library")
+        rule.runOnUiThread { library.person(a.id)!!.let { p -> library.remove(a.id, listOf(p.smiles[2])) } }
         val used = library.person(a.id)!!.smiles[1]
         rule.runOnUiThread { library.countUse(used.id); library.countUse(used.id) }
         rule.onNodeWithText("나").performClick()
@@ -384,11 +437,12 @@ class ScreensTest {
         }
         rule.waitUntil(60_000) { rule.onAllNodes(hasContentDescription("얼굴 2")).fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithContentDescription("얼굴 1").performClick()
-        rule.onNodeWithText("미소 모음에서 가장 맞는 미소 보기").performClick()
-        waitForText("찾지 못했어요")
+        rule.onNodeWithText("미소 모음과 비교").performClick()
+        waitForText("누구인가요") // a face the library doesn't know
+        rule.onNodeWithText("취소").performClick()
         rule.onNodeWithContentDescription("얼굴 1").performClick()
         rule.onNodeWithContentDescription("얼굴 2").performClick()
-        rule.onNodeWithText("미소 모음에서 가장 맞는 미소 보기").performClick()
+        rule.onNodeWithText("미소 모음과 비교").performClick()
         rule.waitUntil(60_000) { runCatching { rule.onNodeWithText("새 사진으로 저장").assertIsEnabled() }.isSuccess }
         rule.onNodeWithText("각도 잘 맞음").assertExists()
         shot("library_side")
@@ -452,10 +506,10 @@ class ScreensTest {
         waitForText("잘 웃은 순서")
         rule.onNodeWithContentDescription("1번째 both").assertExists()
         rule.onNodeWithContentDescription("2번째 closed").assertExists()
-        rule.onNodeWithText("눈 감음", substring = true).assertExists()
+        rule.onNodeWithText("눈 안 보임", substring = true).assertExists()
         assertTrue(rule.onAllNodes(hasContentDescription("onlya", substring = true)).fetchSemanticsNodes().isEmpty())
         shot("smile_two")
-        rule.onNodeWithText("지금 사진과 나란히 보기").performClick()
+        rule.onNodeWithText("나란히 보기").performClick()
         rule.waitUntil(60_000) { rule.onAllNodes(hasContentDescription("지금 사진과 웃는 사진")).fetchSemanticsNodes().isNotEmpty() }
         rule.waitForIdle()
         shot("side_two")

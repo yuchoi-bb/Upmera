@@ -440,7 +440,7 @@ fun UpGalleryScreen(onClose: () -> Unit, onCamera: () -> Unit, openCleanup: Int 
     }
 
     if (settings) GallerySettingsScreen(columns, ::changeColumns, onClose = { settings = false })
-    if (smiles) SmileLibraryScreen(onClose = { smiles = false })
+    if (smiles) SmileLibraryScreen(items, onClose = { smiles = false })
     if (cleaning) CleanupScreen(items, actions, onClose = { cleaning = false })
     faceVideo?.let { list ->
         FaceVideoScreen(

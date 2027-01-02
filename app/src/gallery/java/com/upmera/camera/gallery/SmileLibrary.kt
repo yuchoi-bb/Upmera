@@ -35,18 +35,27 @@ data class SavedSmile(
     val view: FaceView,
     val smile: Float,
     val used: Int = 0,
+    val takenAt: Long = 0,
 ) {
     override fun equals(other: Any?) = other is SavedSmile && other.id == id && other.used == used
     override fun hashCode() = id.hashCode()
 }
 
-data class SmilePerson(val id: String, val name: String, val smiles: List<SavedSmile> = emptyList())
+/** [known]: prints of faces the user said are this person, smiling or not; they stay when smiles are removed. */
+data class SmilePerson(val id: String, val name: String, val smiles: List<SavedSmile> = emptyList(), val known: List<FloatArray> = emptyList()) {
+    val prints: List<FloatArray> get() = known + smiles.map { it.print }
+}
+
+/** [left]: there are photos that haven't been looked at yet. */
+data class GatherResult(val added: Int, val left: Boolean, val full: Boolean = false)
 
 /** Pure parts of the smile library. */
 object SmileLibraryMath {
     const val MAX_PEOPLE = 10
     const val MAX_SMILES = 300
     private val SAME = MatchLevel.NORMAL.threshold
+    /** Photos taken within this time look the same; one of them is enough when collecting. */
+    const val APART_MS = 60_000L
 
     /** How badly [smile] fits a face seen like [target]; 0 = taken just like it. */
     fun misfit(target: FaceView, smile: SavedSmile): Float {
@@ -67,7 +76,7 @@ object SmileLibraryMath {
 
     /** Whose face it is: the most alike person, if alike enough. */
     fun who(print: FloatArray, people: List<SmilePerson>): SmilePerson? = people
-        .mapNotNull { p -> FaceMath.bestScore(print, p.smiles.map { it.print })?.let { p to it } }
+        .mapNotNull { p -> FaceMath.bestScore(print, p.prints)?.let { p to it } }
         .filter { it.second >= SAME }.maxByOrNull { it.second }?.first
 
     /**
@@ -78,9 +87,9 @@ object SmileLibraryMath {
         .maxByOrNull { p -> photos.count { faces -> faces.any { FaceMath.similarityScore(p, it) >= SAME } } }
 
     /** Position of [person]'s face among [faces], unless it looks more like somebody in [others]. */
-    fun find(person: List<FloatArray>, others: List<SmilePerson>, faces: List<FloatArray?>): Int? = faces.indices
+    fun find(person: List<FloatArray>, others: List<SmilePerson>, faces: List<FloatArray?>, threshold: Float = SAME): Int? = faces.indices
         .mapNotNull { i -> faces[i]?.let { f -> FaceMath.bestScore(f, person)?.let { Triple(i, it, f) } } }
-        .filter { (_, score, f) -> score >= SAME && others.none { o -> (FaceMath.bestScore(f, o.smiles.map { it.print }) ?: 0f) > score } }
+        .filter { (_, score, f) -> score >= threshold && others.none { o -> (FaceMath.bestScore(f, o.prints) ?: 0f) > score } }
         .maxByOrNull { it.second }?.first
 }
 
@@ -137,6 +146,7 @@ class SmileLibrary private constructor(context: Context) {
 
     fun removePerson(id: String) {
         person(id)?.let { remove(id, it.smiles) }
+        looked(id).delete()
         change { list -> list.filter { it.id != id } }
     }
 
@@ -148,6 +158,58 @@ class SmileLibrary private constructor(context: Context) {
 
     fun countUse(smileId: String) = change { list ->
         list.map { p -> p.copy(smiles = p.smiles.map { if (it.id == smileId) it.copy(used = it.used + 1) else it }) }
+    }
+
+    /** The user said this face is [id]. Photos looked at before may show them after all. */
+    fun know(id: String, print: FloatArray) {
+        update(id) { it.copy(known = (it.known + print).takeLast(20)) }
+        looked(id).delete()
+    }
+
+    /** Photos already gone through for a person, one per line. */
+    private fun looked(id: String) = File(dir, "$id.looked")
+
+    /**
+     * Goes through [photos] (newest first) until [want] new smiles of a known person are in the
+     * library, and goes on from there the next time. [onProgress]: photos done of all; throw there to stop.
+     */
+    fun gather(id: String, photos: List<GalleryItem>, want: Int, search: SmileSearch, onProgress: (Int, Int) -> Unit): GatherResult {
+        val start = person(id) ?: return GatherResult(0, false)
+        val log = looked(id)
+        val before = (if (log.exists()) log.readLines().toSet() else emptySet()) + start.smiles.map { it.source }
+        val list = photos.filter { SimilarPhotos.counts(it) }
+        var added = 0
+        log.appendingLines { done ->
+            list.forEachIndexed { i, item ->
+                val key = item.uri.toString()
+                if (key in before) return@forEachIndexed
+                onProgress(i, list.size)
+                val now = person(id) ?: return GatherResult(added, false)
+                if (now.smiles.size >= SmileLibraryMath.MAX_SMILES) return GatherResult(added, left = false, full = true)
+                if (now.smiles.none { it.takenAt > 0 && abs(it.takenAt - item.takenAt) < SmileLibraryMath.APART_MS }) try {
+                    val faces = search.smiling(PhotoFiles.load(appContext, item.uri, maxSide = 1200))
+                    SmileLibraryMath.find(now.prints, people.filter { it.id != id }, faces.map { it.print }, MatchLevel.STRICT.threshold)?.let {
+                        save(id, item.uri, faces[it], item.takenAt)
+                        added++
+                    }
+                } catch (e: Exception) {
+                    if (e is CancellationException || (e as? RecognitionException)?.moduleMissing == true) throw e
+                    android.util.Log.w("SmileLibrary", "skipped ${item.name}", e) // one broken file must not stop everything
+                }
+                done(key)
+                if (added >= want) return GatherResult(added, left = list.drop(i + 1).any { it.uri.toString() !in before })
+            }
+        }
+        return GatherResult(added, left = false)
+    }
+
+    private inline fun File.appendingLines(use: ((String) -> Unit) -> Unit) =
+        java.io.FileWriter(this, true).use { w -> use { line -> w.write(line + "\n"); w.flush() } }
+
+    private fun save(id: String, uri: Uri, face: SmileFace, takenAt: Long = 0) {
+        val name = UUID.randomUUID().toString()
+        val cut = cut(PhotoFiles.load(appContext, uri, maxSide = 3000), face.place!!, File(dir, "$name.jpg"))
+        update(id) { it.copy(smiles = it.smiles + SavedSmile(name, uri.toString(), face.print!!, cut, face.view!!, face.smile, takenAt = takenAt)) }
     }
 
     /** Adds the smiles of one person found in [photos]. [onProgress]: done so far, 0..1; throw there to stop. */
@@ -166,9 +228,11 @@ class SmileLibrary private constructor(context: Context) {
                 null
             }
         }
-        var prints = start.smiles.map { it.print }
+        var prints = start.prints
         if (prints.isEmpty() && seen.isNotEmpty()) {
-            prints = listOf(SmileLibraryMath.newcomer(seen.map { (_, f) -> f.mapNotNull { it.print } }) ?: return AddResult(unclear = true))
+            val new = SmileLibraryMath.newcomer(seen.map { (_, f) -> f.mapNotNull { it.print } }) ?: return AddResult(unclear = true)
+            prints = listOf(new)
+            know(id, new)
         }
         val others = people.filter { it.id != id }
         var result = AddResult(twice = photos.size - fresh.size, unreadable = unreadable)
@@ -178,12 +242,11 @@ class SmileLibrary private constructor(context: Context) {
             val face = at?.let { faces[it] }
             result = when {
                 face == null -> result.copy(somebodyElse = result.somebodyElse + 1)
-                face.smile < SmileMath.SMILING || (face.eyes ?: 1f) < SmileMath.EYES_CLOSED -> result.copy(notSmiling = result.notSmiling + 1)
+                face.smile < SmileMath.SMILING -> // eyes don't matter: sunglasses look like closed eyes
+                    result.copy(notSmiling = result.notSmiling + 1)
                 (person(id) ?: return result).smiles.size >= SmileLibraryMath.MAX_SMILES -> return result.copy(full = true)
                 else -> {
-                    val name = UUID.randomUUID().toString()
-                    val cut = cut(PhotoFiles.load(appContext, uri, maxSide = 3000), face.place!!, File(dir, "$name.jpg"))
-                    update(id) { it.copy(smiles = it.smiles + SavedSmile(name, uri.toString(), face.print!!, cut, face.view!!, face.smile)) }
+                    save(id, uri, face)
                     result.copy(added = result.added + 1)
                 }
             }
@@ -216,10 +279,13 @@ class SmileLibrary private constructor(context: Context) {
             val smiles = JSONArray()
             for (s in p.smiles) smiles.put(
                 JSONObject().put("id", s.id).put("source", s.source).put("print", array(s.print))
-                    .put("points", array(s.face.points)).put("width", s.face.width).put("smile", s.smile.toDouble()).put("used", s.used)
+                    .put("points", array(s.face.points)).put("width", s.face.width).put("smile", s.smile.toDouble()).put("used", s.used).put("taken", s.takenAt)
                     .put("view", array(floatArrayOf(s.view.yaw, s.view.pitch, s.view.light, s.view.detail))),
             )
-            all.put(JSONObject().put("id", p.id).put("name", p.name).put("smiles", smiles))
+            all.put(
+                JSONObject().put("id", p.id).put("name", p.name).put("smiles", smiles)
+                    .put("known", JSONArray().apply { p.known.forEach { put(array(it)) } }),
+            )
         }
         // Never half written, even if the phone goes off right now.
         val next = File(dir, "index.new")
@@ -237,9 +303,10 @@ class SmileLibrary private constructor(context: Context) {
                     SavedSmile(
                         s.getString("id"), s.getString("source"), floats(s.getJSONArray("print")),
                         FaceIn(floats(s.getJSONArray("points")), s.getInt("width")), FaceView(v[0], v[1], v[2], v[3]),
-                        s.getDouble("smile").toFloat(), s.getInt("used"),
+                        s.getDouble("smile").toFloat(), s.getInt("used"), s.optLong("taken"),
                     )
                 }.filter { file(it).exists() },
+                p.optJSONArray("known")?.let { k -> List(k.length()) { floats(k.getJSONArray(it)) } }.orEmpty(),
             )
         }
     }.onFailure {

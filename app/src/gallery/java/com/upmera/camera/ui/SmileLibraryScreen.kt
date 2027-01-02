@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.upmera.camera.edit.PhotoFiles
 import com.upmera.camera.edit.RecognitionException
+import com.upmera.camera.gallery.GalleryItem
 import com.upmera.camera.gallery.SavedSmile
 import com.upmera.camera.gallery.SmileLibrary
 import com.upmera.camera.gallery.SmileLibraryMath
@@ -67,10 +68,21 @@ import kotlinx.coroutines.withContext
 
 /** People and their smiles: up to ten, added to at any time. */
 @Composable
-internal fun SmileLibraryScreen(onClose: () -> Unit, makeSearch: (android.content.Context) -> SmileSearch = { SmileSearch(it) }) {
+internal fun SmileLibraryScreen(photos: List<GalleryItem>, onClose: () -> Unit, makeSearch: (android.content.Context) -> SmileSearch = { SmileSearch(it) }) {
     val library = SmileLibrary.get(LocalContext.current)
     var open by remember { mutableStateOf<String?>(null) }
     var naming by remember { mutableStateOf(false) }
+    /** The automatic search: a photo, the face in it, whose it is, then all photos. */
+    var example by remember { mutableStateOf<Uri?>(null) }
+    var face by remember { mutableStateOf<FloatArray?>(null) }
+    var gathering by remember { mutableStateOf<String?>(null) }
+    val exampleFor = remember { mutableStateOf<String?>(null) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { example = it }
+    fun gather(id: String?) {
+        if (id != null && library.person(id)?.prints?.isNotEmpty() == true) { gathering = id; return }
+        exampleFor.value = id
+        picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+    }
 
     ExtraScreen("미소 모음", onBack = onClose) {
         Column(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -98,6 +110,7 @@ internal fun SmileLibraryScreen(onClose: () -> Unit, makeSearch: (android.conten
                     }
                 }
             }
+            OutlinedButton(onClick = { gather(null) }, modifier = Modifier.fillMaxWidth()) { Text("웃는 얼굴 찾기 테스트 (전체 사진에서 ${FIRST_TRY}장)") }
             val full = library.people.size >= SmileLibraryMath.MAX_PEOPLE
             Button(onClick = { naming = true }, enabled = !full, modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
                 Text(if (full) "10명이 모두 찼어요" else "사람 추가 (${library.people.size}/${SmileLibraryMath.MAX_PEOPLE})")
@@ -110,12 +123,27 @@ internal fun SmileLibraryScreen(onClose: () -> Unit, makeSearch: (android.conten
     }
     open?.let { id ->
         val person = library.person(id)
-        if (person == null) open = null else PersonScreen(library, person, makeSearch, onClose = { open = null })
+        if (person == null) open = null else PersonScreen(library, person, makeSearch, onGather = { gather(id) }, onClose = { open = null })
     }
+    example?.let { uri ->
+        FaceQuestion(uri, makeSearch, onClose = { example = null }) { print ->
+            val id = exampleFor.value ?: SmileLibraryMath.who(print, library.people)?.id
+            if (id == null) face = print else { library.know(id, print); example = null; gathering = id }
+        }
+    }
+    face?.let { print ->
+        WhoDialog(library, onDismiss = { face = null }) { id ->
+            library.know(id, print)
+            face = null
+            example = null
+            gathering = id
+        }
+    }
+    gathering?.let { id -> GatherScreen(library, id, photos, makeSearch, onClose = { gathering = null; open = id }) }
 }
 
 @Composable
-private fun NameDialog(title: String, start: String, problem: (String) -> String?, onDismiss: () -> Unit, onDone: (String) -> Unit) {
+internal fun NameDialog(title: String, start: String, problem: (String) -> String?, onDismiss: () -> Unit, onDone: (String) -> Unit) {
     var name by remember { mutableStateOf(start) }
     val wrong = problem(name)
     AlertDialog(
@@ -136,7 +164,7 @@ private fun NameDialog(title: String, start: String, problem: (String) -> String
 private enum class SmileOrder(val label: String) { USED("많이 쓴 순"), NEW("최근 넣은 순") }
 
 @Composable
-private fun PersonScreen(library: SmileLibrary, person: SmilePerson, makeSearch: (android.content.Context) -> SmileSearch, onClose: () -> Unit) {
+private fun PersonScreen(library: SmileLibrary, person: SmilePerson, makeSearch: (android.content.Context) -> SmileSearch, onGather: () -> Unit, onClose: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var order by remember { mutableStateOf(SmileOrder.USED) }
@@ -174,7 +202,7 @@ private fun PersonScreen(library: SmileLibrary, person: SmilePerson, makeSearch:
         Column(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(
                 message ?: if (person.smiles.isEmpty()) {
-                    "${person.name}의 웃는 사진을 여러 장 고르세요. 처음에는 혼자 나온 사진이 꼭 있어야 해요. 정면, 왼쪽, 오른쪽처럼 각도가 다양할수록 잘 맞는 미소를 찾아요."
+                    "${person.name}의 웃는 얼굴을 전체 사진에서 자동으로 찾거나, 웃는 사진을 직접 고르세요. 직접 고를 때는 처음에 혼자 나온 사진이 꼭 있어야 해요."
                 } else "미소 ${person.smiles.size}장 · 누르면 지울 사진을 고를 수 있어요",
                 color = Faint, fontSize = 14.sp,
             )
@@ -207,10 +235,13 @@ private fun PersonScreen(library: SmileLibrary, person: SmilePerson, makeSearch:
                         Text("${marked.size}장 지우기")
                     }
                 }
-                else -> Button(
+                else -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = onGather, modifier = Modifier.weight(1f)) { Text("자동으로 찾기") }
+                    OutlinedButton(
                     onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                    modifier = Modifier.fillMaxWidth(),
-                ) { Text("웃는 사진 넣기") }
+                    modifier = Modifier.weight(1f),
+                    ) { Text("직접 넣기") }
+                }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 TextButton(onClick = { renaming = true }, enabled = progress == null) { Text("이름 바꾸기") }
