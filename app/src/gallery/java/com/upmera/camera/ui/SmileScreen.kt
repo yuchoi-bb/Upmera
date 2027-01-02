@@ -54,6 +54,8 @@ import com.upmera.camera.gallery.GalleryItem
 import com.upmera.camera.gallery.MediaLibrary
 import com.upmera.camera.gallery.SmileFace
 import com.upmera.camera.gallery.SmileHit
+import com.upmera.camera.gallery.SmileLibrary
+import com.upmera.camera.gallery.SmileLibraryMath
 import com.upmera.camera.gallery.SmileMath
 import com.upmera.camera.gallery.SmileScope
 import com.upmera.camera.gallery.SmileSearch
@@ -97,6 +99,9 @@ internal fun SmileScreen(
     var job by remember { mutableStateOf<Job?>(null) }
     var viewing by remember { mutableStateOf<Uri?>(null) }
     var comparing by remember { mutableStateOf(false) }
+    /** Choices from the smile library for the one chosen person, best first. */
+    var kept by remember { mutableStateOf<List<SmileChoice>?>(null) }
+    val smiles = SmileLibrary.get(context)
     var attempt by remember { mutableStateOf(0) }
 
     LaunchedEffect(attempt) {
@@ -149,6 +154,18 @@ internal fun SmileScreen(
         }
     }
 
+    fun fromLibrary() {
+        val face = faces?.getOrNull(chosen.single()) ?: return
+        val who = face.print?.let { SmileLibraryMath.who(it, smiles.people) }
+        if (who == null) {
+            message = "미소 모음에서 이 사람을 찾지 못했어요. 갤러리 ⋮ → 미소 모음에서 웃는 사진을 넣어 주세요"
+            return
+        }
+        kept = SmileLibraryMath.ranked(face.view!!, who.smiles).take(30).map { s ->
+            SmileChoice(smiles.uri(s), listOf(s.face), s.id, SmileLibraryMath.fit(face.view, s)) { m -> SmileImage(smiles, s, m) }
+        }
+    }
+
     ExtraScreen("웃는 얼굴 찾기", onBack = onClose) {
         Column(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             val known = faces.orEmpty().count { it.print != null }
@@ -186,6 +203,9 @@ internal fun SmileScreen(
                     }
                 }
             }
+            if (chosen.size == 1 && progress == null) {
+                OutlinedButton(onClick = ::fromLibrary, modifier = Modifier.fillMaxWidth()) { Text("미소 모음에서 가장 맞는 미소 보기") }
+            }
             progress?.let { (done, total) ->
                 LinearProgressIndicator(progress = { done / total.toFloat() }, modifier = Modifier.fillMaxWidth())
                 Text("${done + 1} / $total", color = Faint, fontSize = 12.sp)
@@ -199,11 +219,18 @@ internal fun SmileScreen(
             }
         }
     }
+    kept?.let { choices ->
+        val place = faces?.getOrNull(chosen.firstOrNull() ?: -1)?.place
+        if (place == null) kept = null else SideBySideScreen(
+            open, listOf(place), choices, actions,
+            onSaved = { smiles.countUse(it.name); onChanged() }, onClose = { kept = null },
+        )
+    }
     if (comparing) {
         val others = hits.orEmpty().filter { h -> h.item.uri != open.uri && all.any { it.uri == h.item.uri } }
         val people = chosen.sorted().mapNotNull { faces?.getOrNull(it)?.place }
         if (others.isEmpty() || people.isEmpty()) comparing = false
-        else SideBySideScreen(open, people, others, actions, onSaved = onChanged, onClose = { comparing = false })
+        else SideBySideScreen(open, people, others.map { it.choice() }, actions, onSaved = { onChanged() }, onClose = { comparing = false })
     }
     viewing?.let { uri ->
         // Newest state of each photo, e.g. after marking a favorite; removed ones disappear.

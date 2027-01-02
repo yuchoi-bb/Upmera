@@ -304,6 +304,101 @@ class ScreensTest {
         return f.readLines().groupBy({ it.substringBefore(' ') }) { l -> l.split(' ').drop(1).map { it.toFloat() } }
     }
 
+    /** Knows the faces in the test photos instead of asking Google Play services and the slow network. */
+    private fun fakeSearch(): (android.content.Context) -> com.upmera.camera.gallery.SmileSearch {
+        val known = smileFaces()
+        var who = emptyList<Int>()
+        val find = { b: Bitmap ->
+            val here = known["${b.width}x${b.height}"].orEmpty()
+            who = here.sortedBy { it[0] }.map { it[14].toInt() }
+            here.map { f ->
+                com.upmera.camera.edit.MlKit.FoundFace(
+                    android.graphics.Rect(f[0].toInt(), f[1].toInt(), (f[0] + f[2]).toInt(), (f[1] + f[3]).toInt()),
+                    f.subList(6, 14).toFloatArray(), f[5], f[4],
+                )
+            }
+        }
+        return { c -> com.upmera.camera.gallery.SmileSearch(c, find) { _ -> who.map { p -> FloatArray(3) { i -> if (i == p) 1f else 0f } } } }
+    }
+
+    /** People, photos, counting, deleting, and that all of it is still there after a restart. */
+    @Test
+    fun smileLibraryKeepsPeopleAndCounts() {
+        val dir = File("/data/local/tmp/smile")
+        val make = fakeSearch()
+        fun uri(n: String) = Uri.fromFile(File(dir, "$n.jpg"))
+        val library = com.upmera.camera.gallery.SmileLibrary.get(rule.activity)
+        rule.runOnUiThread { library.people.forEach { library.removePerson(it.id) } }
+        val c = library.addPerson("유리")!!
+        assertEquals("이미 있는 이름이에요", library.problem("유리 "))
+        val a = library.addPerson("나")!!
+        make(rule.activity).use { s ->
+            assertTrue("never alone", library.add(a.id, listOf(uri("both")), s) {}.unclear)
+            assertEquals(1, library.add(c.id, listOf(uri("stranger"), uri("onlya"), uri("stranger")), s) {}.let { it.added - 1 })
+            // Solo photos of "나" are missing here, so cut one: the left half of the photo with both.
+            val solo = file("solo.jpg", Bitmap.createBitmap(com.upmera.camera.edit.PhotoFiles.load(rule.activity, uri("onlya")), 0, 0, 250, 250))
+            val one = com.upmera.camera.gallery.SmileSearch(rule.activity, { b ->
+                if (b.width != 250) emptyList() else listOf(smileFaces()["520x270"]!![0]).map { f ->
+                    com.upmera.camera.edit.MlKit.FoundFace(android.graphics.Rect(60, 60, 180, 200), f.subList(6, 14).toFloatArray(), 0.9f, 0.9f)
+                }
+            }) { l -> l.map { floatArrayOf(1f, 0f, 0f) } }
+            assertEquals(1, one.use { library.add(a.id, listOf(solo), it) {} }.added)
+            val more = library.add(a.id, listOf(uri("both"), uri("open"), uri("closed"), uri("stranger"), solo), s) {}
+            assertEquals("$more", com.upmera.camera.gallery.AddResult(added = 1, twice = 1, notSmiling = 2, somebodyElse = 1), more)
+        }
+        rule.setContent { UpmeraTheme { com.upmera.camera.ui.SmileLibraryScreen({}, make) } }
+        waitForText("사람 추가 (2/10)")
+        shot("library")
+        val used = library.person(a.id)!!.smiles[1]
+        rule.runOnUiThread { library.countUse(used.id); library.countUse(used.id) }
+        rule.onNodeWithText("나").performClick()
+        waitForText("2번 사용")
+        shot("library_person")
+        rule.onNodeWithText("아직 안 씀").performClick()
+        rule.onNodeWithText("1장 지우기").performClick()
+        waitForText("모음에서 지웠어요")
+        val again = com.upmera.camera.gallery.SmileLibrary.reopen(rule.activity)
+        assertEquals(listOf("유리" to 2, "나" to 1), again.people.map { it.name to it.smiles.size })
+        assertEquals(2, again.person(a.id)!!.smiles[0].used)
+        assertEquals("files of removed smiles are gone", 3, File(rule.activity.noBackupFilesDir, "smiles").listFiles()!!.count { it.extension == "jpg" })
+        repeat(8) { assertNotNull(library.addPerson("사람$it")) }
+        assertEquals("10명까지 넣을 수 있어요", library.problem("열한번째"))
+        rule.runOnUiThread { library.people.filter { it.id != a.id }.forEach { library.removePerson(it.id) } }
+    }
+
+    /** The best smile of the library next to the open photo; saving counts as use. */
+    @Test
+    fun libraryOffersTheBestSmile() {
+        val dir = File("/data/local/tmp/smile")
+        val make = fakeSearch()
+        val library = com.upmera.camera.gallery.SmileLibrary.get(rule.activity)
+        rule.runOnUiThread { library.people.forEach { library.removePerson(it.id) } }
+        val c = library.addPerson("유리")!!
+        make(rule.activity).use { library.add(c.id, listOf(Uri.fromFile(File(dir, "stranger.jpg"))), it) {} }
+        val open = GalleryItem(Uri.fromFile(File(dir, "onlya.jpg")), "image/jpeg", false, "onlya", 1_798_000_000_000, "앨범")
+        val media = MediaLibrary(rule.activity)
+        rule.setContent {
+            UpmeraTheme {
+                com.upmera.camera.ui.SmileScreen(open, listOf(open), emptyList(), media, GalleryActions(rule.activity, { _, _ -> }, media), {}, {}, makeSearch = make)
+            }
+        }
+        rule.waitUntil(60_000) { rule.onAllNodes(hasContentDescription("얼굴 2")).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithContentDescription("얼굴 1").performClick()
+        rule.onNodeWithText("미소 모음에서 가장 맞는 미소 보기").performClick()
+        waitForText("찾지 못했어요")
+        rule.onNodeWithContentDescription("얼굴 1").performClick()
+        rule.onNodeWithContentDescription("얼굴 2").performClick()
+        rule.onNodeWithText("미소 모음에서 가장 맞는 미소 보기").performClick()
+        rule.waitUntil(60_000) { runCatching { rule.onNodeWithText("새 사진으로 저장").assertIsEnabled() }.isSuccess }
+        rule.onNodeWithText("각도 잘 맞음").assertExists()
+        shot("library_side")
+        rule.onNodeWithText("새 사진으로 저장").performClick()
+        waitForText("저장했어요")
+        rule.activity.contentResolver.delete(media.load().maxBy { it.modified }.uri, null, null)
+        assertEquals(1, library.person(c.id)!!.smiles[0].used)
+        rule.runOnUiThread { library.people.forEach { library.removePerson(it.id) } }
+    }
+
     /** The real network on real faces: two photos of one person are alike, another person is not. */
     @Test
     fun facePrintsTellPeopleApart() {
@@ -326,18 +421,7 @@ class ScreensTest {
     @Test
     fun findsTheBestSmileOfTheSamePeople() {
         val dir = File("/data/local/tmp/smile")
-        val known = smileFaces()
-        var who = emptyList<Int>()
-        val find = { b: Bitmap ->
-            val here = known["${b.width}x${b.height}"].orEmpty()
-            who = here.sortedBy { it[0] }.map { it[14].toInt() }
-            here.map { f ->
-                com.upmera.camera.edit.MlKit.FoundFace(
-                    android.graphics.Rect(f[0].toInt(), f[1].toInt(), (f[0] + f[2]).toInt(), (f[1] + f[3]).toInt()),
-                    f.subList(6, 14).toFloatArray(), f[5], f[4],
-                )
-            }
-        }
+        val make = fakeSearch()
         val day = 1_798_000_000_000
         fun item(name: String, minutes: Int) = GalleryItem(Uri.fromFile(File(dir, "$name.jpg")), "image/jpeg", false, name, day + minutes * 60_000L, "앨범")
         val open = item("open", 0)
@@ -347,7 +431,7 @@ class ScreensTest {
             UpmeraTheme {
                 com.upmera.camera.ui.SmileScreen(
                     open, all, emptyList(), library, GalleryActions(rule.activity, { _, _ -> }, library), {}, {},
-                    makeSearch = { com.upmera.camera.gallery.SmileSearch(it, find) { _ -> who.map { p -> FloatArray(3) { i -> if (i == p) 1f else 0f } } } },
+                    makeSearch = make,
                 )
             }
         }

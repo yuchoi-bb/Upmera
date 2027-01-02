@@ -25,7 +25,7 @@ class RecognitionException(message: String, val moduleMissing: Boolean = false) 
 object MlKit {
 
     /** Eyes and mouth corners as [com.upmera.camera.face.FaceMath.TEMPLATE] orders them. */
-    class FoundFace(val box: Rect, val points: FloatArray?, val eyesOpen: Float?, val smile: Float? = null)
+    class FoundFace(val box: Rect, val points: FloatArray?, val eyesOpen: Float?, val smile: Float? = null, val yaw: Float = 0f, val pitch: Float = 0f)
 
     /** Faces, biggest first. */
     fun faces(photo: Bitmap): List<FoundFace> {
@@ -39,7 +39,7 @@ object MlKit {
         )
         return client.use { c -> await(c.process(InputImage.fromBitmap(photo, 0))) }
             .sortedByDescending { it.boundingBox.width() }
-            .map { f -> FoundFace(f.boundingBox, points(f), eyes(f), f.smilingProbability) }
+            .map { f -> FoundFace(f.boundingBox, points(f), eyes(f), f.smilingProbability, f.headEulerAngleY, f.headEulerAngleX) }
     }
 
     private fun points(f: Face): FloatArray? {

@@ -204,6 +204,7 @@ fun UpGalleryScreen(onClose: () -> Unit, onCamera: () -> Unit, openCleanup: Int 
     fun changeColumns(n: Int) { columns = n; prefs.columns = n }
     var faceVideo by remember { mutableStateOf<List<GalleryItem>?>(null) }
     var cleaning by remember { mutableStateOf(false) }
+    var smiles by remember { mutableStateOf(false) }
     LaunchedEffect(openCleanup) { if (openCleanup > 0) cleaning = true }
     var menu by remember { mutableStateOf(false) }
     var turning by remember { mutableStateOf(false) }
@@ -318,6 +319,7 @@ fun UpGalleryScreen(onClose: () -> Unit, onCamera: () -> Unit, openCleanup: Int 
                                 val folder = prefs.faceFolder
                                 faceVideo = items.filter { it.folder == folder }
                             })
+                            DropdownMenuItem(text = { Text("미소 모음") }, onClick = { menu = false; smiles = true })
                             DropdownMenuItem(text = { Text("사진 정리") }, onClick = { menu = false; cleaning = true })
                             DropdownMenuItem(text = { Text("설정·업데이트") }, onClick = { menu = false; settings = true })
                         }
@@ -438,6 +440,7 @@ fun UpGalleryScreen(onClose: () -> Unit, onCamera: () -> Unit, openCleanup: Int 
     }
 
     if (settings) GallerySettingsScreen(columns, ::changeColumns, onClose = { settings = false })
+    if (smiles) SmileLibraryScreen(onClose = { smiles = false })
     if (cleaning) CleanupScreen(items, actions, onClose = { cleaning = false })
     faceVideo?.let { list ->
         FaceVideoScreen(

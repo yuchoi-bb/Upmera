@@ -3,6 +3,7 @@ package com.upmera.camera.gallery
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Rect
+import com.upmera.camera.edit.ColorMath
 import com.upmera.camera.edit.FaceIn
 import com.upmera.camera.edit.MlKit
 import com.upmera.camera.edit.PhotoFiles
@@ -57,8 +58,8 @@ object SmileMath {
     }
 }
 
-/** [place]: eyes and mouth, known whenever [print] is. */
-class SmileFace(val box: Rect, val smile: Float, val eyes: Float?, val print: FloatArray?, val place: FaceIn? = null)
+/** [place] (eyes and mouth) and [view]: known whenever [print] is. */
+class SmileFace(val box: Rect, val smile: Float, val eyes: Float?, val print: FloatArray?, val place: FaceIn? = null, val view: FaceView? = null)
 
 /** A photo with everybody who was asked for. With several people the least happy one decides. */
 class SmileHit(
@@ -84,11 +85,29 @@ class SmileSearch(
     fun faces(item: GalleryItem, photo: Bitmap): List<SmileFace> = seenBefore.getOrPut("${item.uri} ${item.modified}") { faces(photo) }
 
     /** Faces from left to right; tiny or half hidden ones have no print and can't be told apart. */
-    private fun faces(photo: Bitmap): List<SmileFace> {
+    fun faces(photo: Bitmap): List<SmileFace> {
         val found = find(photo).sortedBy { it.box.centerX() }
         val clear = found.filter { it.points != null && it.box.width() >= MIN_FACE }
-        val print = clear.zip(describe(clear.map { prints.align(photo, it.points!!) })).toMap()
-        return found.map { SmileFace(it.box, it.smile ?: 0f, it.eyesOpen, print[it], it.points?.let { p -> FaceIn(p, photo.width) }) }
+        val aligned = clear.map { prints.align(photo, it.points!!) }
+        val print = clear.zip(describe(aligned)).toMap()
+        val view = clear.zip(aligned) { f, face -> f to view(f, face) }.toMap()
+        return found.map { SmileFace(it.box, it.smile ?: 0f, it.eyesOpen, print[it], it.points?.let { p -> FaceIn(p, photo.width) }, view[it]) }
+    }
+
+    private fun view(f: MlKit.FoundFace, aligned: Bitmap): FaceView {
+        val n = aligned.width
+        val px = IntArray(n * n).also { aligned.getPixels(it, 0, n, 0, 0, n, n) }
+        val l = IntArray(n * n) { ColorMath.luma(px[it]) }
+        var sum = 0L
+        var edges = 0L
+        // The middle of the face, without hair and background.
+        for (y in 30 until 100) for (x in 25 until 87) {
+            val i = y * n + x
+            sum += l[i]
+            edges += abs(4 * l[i] - l[i - 1] - l[i + 1] - l[i - n] - l[i + n])
+        }
+        val light = sum / (70f * 62)
+        return FaceView(f.yaw, f.pitch, light, edges / (70f * 62) / max(light, 20f))
     }
 
     /** The wanted people in [item], or null when somebody isn't in it. */

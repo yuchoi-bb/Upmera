@@ -32,6 +32,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.upmera.camera.edit.FaceIn
@@ -45,19 +47,26 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** The open photo's faces on the left, the same people in one of [hits] on the right. */
+/** What can stand on the right: [people] in the order of the left ones. [picture] is a little one to choose by. */
+internal class SmileChoice(val uri: Uri, val people: List<FaceIn>, val name: String, val label: String, val picture: @Composable (Modifier) -> Unit)
+
+internal fun SmileHit.choice() = SmileChoice(item.uri, people, item.name, SmileMath.label(smile)) { m ->
+    Image(crop.asImageBitmap(), null, m, contentScale = ContentScale.Crop)
+}
+
+/** The open photo's faces on the left, the same people in one of [choices] on the right. */
 @Composable
 internal fun SideBySideScreen(
     open: GalleryItem,
     people: List<FaceIn>,
-    hits: List<SmileHit>,
+    choices: List<SmileChoice>,
     actions: GalleryActions,
-    onSaved: () -> Unit,
+    onSaved: (SmileChoice) -> Unit,
     onClose: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var right by remember { mutableStateOf(hits[0]) }
+    var right by remember { mutableStateOf(choices.first()) }
     var picture by remember { mutableStateOf<Bitmap?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
     var saved by remember { mutableStateOf<Uri?>(null) }
@@ -69,7 +78,7 @@ internal fun SideBySideScreen(
         try {
             picture = withContext(Dispatchers.Default) {
                 val a = PhotoFiles.load(context, open.uri, maxSide = 3000)
-                val b = PhotoFiles.load(context, right.item.uri, maxSide = 3000)
+                val b = PhotoFiles.load(context, right.uri, maxSide = 3000)
                 SideBySide.make(a, b, people.zip(right.people))
             }
         } catch (e: CancellationException) {
@@ -87,14 +96,13 @@ internal fun SideBySideScreen(
             }
             Text("왼쪽은 지금 사진, 오른쪽은 아래에서 고른 사진이에요", color = Faint, fontSize = 13.sp)
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(hits, key = { it.item.uri.toString() }) { h ->
+                items(choices, key = { it.uri.toString() }) { h ->
                     Column(Modifier.clickable(enabled = !saving) { right = h }, horizontalAlignment = Alignment.CenterHorizontally) {
-                        Image(
-                            h.crop.asImageBitmap(), "오른쪽 ${h.item.name}", contentScale = ContentScale.Crop,
-                            modifier = Modifier.size(72.dp).clip(RoundedCornerShape(10.dp))
-                                .then(if (h === right) Modifier.border(3.dp, Accent, RoundedCornerShape(10.dp)) else Modifier),
+                        h.picture(
+                            Modifier.size(72.dp).clip(RoundedCornerShape(10.dp)).semantics { contentDescription = "오른쪽 ${h.name}" }
+                                .then(if (h.uri == right.uri) Modifier.border(3.dp, Accent, RoundedCornerShape(10.dp)) else Modifier),
                         )
-                        Text(SmileMath.label(h.smile), color = if (h === right) Accent else Faint, fontSize = 11.sp)
+                        Text(h.label, color = if (h.uri == right.uri) Accent else Faint, fontSize = 11.sp)
                     }
                 }
             }
@@ -108,12 +116,13 @@ internal fun SideBySideScreen(
                     enabled = picture != null && done == null && !saving,
                     onClick = {
                         val p = picture ?: return@Button
+                        val shown = right
                         saving = true
                         scope.launch {
                             val uri = withContext(Dispatchers.IO) { runCatching { PhotoFiles.saveCopy(context, open.uri, p) }.getOrNull() }
                             saving = false
                             saved = uri
-                            if (uri == null) actions.toast("저장하지 못했어요. 저장 공간을 확인해 주세요") else onSaved()
+                            if (uri == null) actions.toast("저장하지 못했어요. 저장 공간을 확인해 주세요") else onSaved(shown)
                         }
                     },
                 ) { Text(if (saving) "저장하는 중…" else "새 사진으로 저장") }
